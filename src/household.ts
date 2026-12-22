@@ -94,6 +94,8 @@ export interface WhatIfVerdict extends Saving {
 }
 
 export interface WhatIf {
+  /** The question this answers. The person may have changed something else meanwhile. */
+  asked: { changes: Change[]; follow: string[] };
   now: Record<string, number | null>;
   after: Record<string, number | null>;
   verdicts: WhatIfVerdict[];
@@ -443,7 +445,7 @@ export class Household {
     const offers = PATH.filter((kind) => standing.some((v) => v.kind === kind && !["done", "no_longer_holds", "needs_answer"].includes(v.verdict)));
     const followed = follow.length > 0 ? await adviceEffect(this.#db, date, session, follow.filter((kind) => offers.includes(kind)), overlay) : [];
     return {
-      now, after: followed.length > 0 ? await metrics(this.#db, date, session, [...overlay, ...followed]) : then,
+      asked: { changes, follow }, now, after: followed.length > 0 ? await metrics(this.#db, date, session, [...overlay, ...followed]) : then,
       verdicts, offers: offers.map((kind) => ({ kind, title: titles.get(kind)! })),
       moved: [
         ...all.filter((c) => because.has(c.id)).map((c) => ({ id: c.id, startsOn: c.startsOn!, endsOn: c.endsOn ?? null })),

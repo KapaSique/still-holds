@@ -405,6 +405,14 @@ describe("what if", () => {
     expect(await count()).toEqual(before);
   });
 
+  it("an answer names its question, so the screen never puts an old answer under a new one", async () => {
+    const s = await serve();
+    await s.call("POST", "/story", s.maya, { through: 3 });
+    expect((await s.call("GET", "/what-if", s.maya)).body.asked).toEqual({ changes: [], follow: [] });
+    const question = { changes: [{ id: "daniel_contract_ends", endsOn: null }], follow: ["car_refi"] };
+    expect((await s.call("POST", "/what-if", s.maya, question)).body.asked).toEqual(question);
+  });
+
   it("follows advice on top of a changed fact", async () => {
     const s = await serve();
     await s.call("POST", "/story", s.maya, { through: 3 });

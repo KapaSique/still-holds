@@ -97,7 +97,9 @@ function Desk({ start }: { start: Start }) {
   }, [asked]);
 
   const byId = new Map(start.facts.map((f) => [f.id, f]));
-  const moved = list.length > 0 ? result.verdicts.filter((v) => v.verdict !== "holds") : [];
+  // the panel speaks about the last answer, so until the next one comes it keeps the question that one was for
+  const { asked: answered } = result;
+  const moved = answered.changes.length > 0 ? result.verdicts.filter((v) => v.verdict !== "holds") : [];
   const isTouched = list.length > 0 || follow.length > 0;
   const facts = (
     <VStack key="facts" as="section" gap={3} xstyle={styles.facts}>
@@ -109,7 +111,7 @@ function Desk({ start }: { start: Start }) {
     <Card key="outcome" variant="muted" padding={5} xstyle={styles.result}>
       <VStack gap={4}>
         <VStack gap={1}>
-          <Heading level={2}>{isTouched ? "Then" : "As things stand"}</Heading>
+          <Heading level={2}>{answered.changes.length + answered.follow.length > 0 ? "Then" : "As things stand"}</Heading>
           <Money now={start.now} after={result.after} />
         </VStack>
         {result.offers.length > 0 && (
@@ -121,8 +123,8 @@ function Desk({ start }: { start: Start }) {
           </VStack>
         )}
         <Divider />
-        {list.length === 0 && <Text as="p">Change a fact, or choose a question above, to see which advice would fall.</Text>}
-        {list.length > 0 && moved.length === 0 && <Text as="p">Every piece of advice would stay as it is.</Text>}
+        {answered.changes.length === 0 && <Text as="p">Change a fact, or choose a question above, to see which advice would fall.</Text>}
+        {answered.changes.length > 0 && moved.length === 0 && <Text as="p">Every piece of advice would stay as it is.</Text>}
         {moved.map((v) => (
           <VStack key={v.kind} gap={0.5}>
             <Text weight="semibold">{VERDICT[v.verdict]}</Text>
