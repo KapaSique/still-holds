@@ -50,7 +50,7 @@ export function fakeCloud(account: MekoPort, name = "Someone Real"): typeof fetc
         if (!turn) return json(404, { data: null, error: { code: "NOT_FOUND", message: "message not found" } });
         const { reasoning, ...rest } = turn;
         const steps = [{ name: "llm", detail: "2 calls" }, { name: "conversation_add_message", tool_args: { reasoning, ...rest } }];
-        return json(200, { data: { decision_trace: { message_id: trace[3], reasoning, processing_steps: steps } } });
+        return json(200, { data: { decision_trace: { message_id: trace[3], reasoning, plan: rest.plan, processing_steps: steps } } });
       }
       const { id, method, params } = JSON.parse(String(init?.body));
       if (method === "initialize") return stream({ jsonrpc: "2.0", id, result: { serverInfo: { name: "Meko" } } });

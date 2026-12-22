@@ -175,8 +175,9 @@ export function connectCloud(options: CloudOptions): MekoPort {
       try {
         const { decision_trace: trace } = await get("decision-trace",
           `/datapacks/${at.datapack}/conversations/${at.conversation}/messages/${messageId}/decision-trace`);
+        // the question and the answer are only among the steps, and Meko does not always list ours
         const saved = trace.processing_steps?.find((s: Json) => s.tool_args?.output !== undefined)?.tool_args ?? {};
-        return { reasoning: trace.reasoning ?? "", input: saved.input ?? "", output: saved.output ?? "", plan: saved.plan ?? [] };
+        return { reasoning: trace.reasoning ?? "", input: saved.input ?? "", output: saved.output ?? "", plan: trace.plan ?? saved.plan ?? [] };
       } catch (error) {
         if (error instanceof MekoError && error.code === "not_found") return null;
         throw error;

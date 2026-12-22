@@ -103,7 +103,7 @@ function Trace({ status, trace, message }: WhyView["trace"]) {
   if (!trace) return <VStack paddingBlockStart={3}><Text as="p">{message ?? (status === "still_writing" ? "Meko is still writing this record. Open it again in a minute." : "Meko has no record of this yet.")}</Text></VStack>;
   return (
     <VStack gap={4} paddingBlockStart={3}>
-      <VStack gap={1}><Text weight="semibold">Asked</Text><Text as="p">{trace.input}</Text></VStack>
+      {trace.input && <VStack gap={1}><Text weight="semibold">Asked</Text><Text as="p">{trace.input}</Text></VStack>}
       <VStack gap={1}><Text weight="semibold">Steps</Text>{trace.plan.map((step) => <Text key={step} as="p">{step}</Text>)}</VStack>
       <VStack gap={1}><Text weight="semibold">Reasoning</Text>{trace.reasoning.split("\n").map((line) => <Text key={line} as="p">{line}</Text>)}</VStack>
     </VStack>

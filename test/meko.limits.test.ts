@@ -95,4 +95,10 @@ describe("what goes wrong on the wire", () => {
     stub.down = false;
     expect(await port.startConversation(pack, "t", "s")).toMatchObject({ datapack: pack });
   });
+
+  it("reads the plan of a trace whose steps do not include our own call, as two live ones did", async () => {
+    const decision_trace = { reasoning: "c", plan: ["d", "e"], processing_steps: [{ detail: "8 calls" }, { tool_args: { text_len: 31 } }] };
+    const port = connectCloud({ key: "k", meter: new Meter(), fetch: async () => Response.json({ data: { decision_trace } }) });
+    expect(await port.readTrace({ datapack: "p", conversation: "c" }, "m")).toEqual({ reasoning: "c", plan: ["d", "e"], input: "", output: "" });
+  });
 });
