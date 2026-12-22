@@ -15,7 +15,8 @@
     "dev:web": "vite",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "measure": "node scripts/measure.ts"
+    "measure": "node scripts/measure.ts",
+    "accounts": "node scripts/accounts.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.18.0",
