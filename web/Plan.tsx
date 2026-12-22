@@ -96,7 +96,7 @@ function Clause({ advice: { card }, session, isFalling, decision, onDecided }: {
     <VStack as="article" gap={3}>
       <HStack gap={3} justify="between" align="start" wrap="wrap">
         <StackItem size="fill"><Heading level={3} type="display-3" textWrap="balance">{isOver ? <Struck isStriking={isFalling}>{card.title}</Struck> : card.title}</Heading></StackItem>
-        <Amount kind={card.kind} verdict={card.verdict} before={card.amount_before} after={card.amount_after} />
+        <Amount of={card} />
       </HStack>
       <Footing premises={groundsOf(card)} isFalling={isFalling} />
       {(card.refusal || cause || decision) && <VStack gap={1}>

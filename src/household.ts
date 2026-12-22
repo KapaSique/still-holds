@@ -6,7 +6,7 @@ import { type Agent, agentFor, type Note, planOf, reasoningOf, SUMMARY, writeNot
 import { type MoneyBrief, noteFor, toBrief } from "./agents/templates.ts";
 import type { Db } from "./engine/db.ts";
 import { addFact, adviceEffect, applyEvent, decide, type LiveFact, liveFacts, metrics, type Proof, proof, review, toOverlay, whatIf, why } from "./engine/engine.ts";
-import type { Fact, FamilyDecision, VerdictName, WhyCard } from "./engine/types.ts";
+import type { Fact, FamilyDecision, Saving, VerdictName, WhyCard } from "./engine/types.ts";
 import { type At, explainFailure, MekoError, type MekoPort, type Trace } from "./meko/port.ts";
 import type { Opening } from "./story/private.ts";
 
@@ -68,7 +68,7 @@ export interface TimelineRow {
   previous: string | null;
   saved: boolean;
   shared: { id: string; wording: string; shared_by: string; replaces: string | null }[];
-  verdicts: { kind: string; title: string; verdict: VerdictName; amount_before: number | null; amount_after: number | null; refused: boolean }[];
+  verdicts: { kind: string; title: string; verdict: VerdictName; amount_before: number | null; amount_after: number | null; saving_after: number | null; refused: boolean }[];
 }
 
 export interface PlanFile {
@@ -82,7 +82,7 @@ export interface PlanFile {
 /** A temporary change to one shared fact. */
 export interface Change { id: string; value?: number; startsOn?: string; endsOn?: string }
 
-export interface WhatIfVerdict {
+export interface WhatIfVerdict extends Saving {
   kind: string;
   title: string;
   verdict: VerdictName;
@@ -99,6 +99,32 @@ export interface WhatIf {
   verdicts: WhatIfVerdict[];
   /** Advice that would change the month if the family followed it. */
   offers: { kind: string; title: string }[];
+  /** Benefits that wait for a contract the person moved, and when they would run in this draft. */
+  moved: { id: string; startsOn: string; endsOn: string | null }[];
+}
+
+const DAY = 86_400_000;
+const plusDays = (iso: string, days: number) => new Date(Date.parse(iso) + days * DAY).toISOString().slice(0, 10);
+
+/**
+ * Pay and the benefit that follows it never run together: when a contract's end moves, a benefit of the
+ * same person that starts after it moves by as many days. `because` names the contract behind each move.
+ */
+function withBenefits(changes: Change[], live: Map<string, LiveFact>): { all: Change[]; because: Map<string, string> } {
+  const all = new Map(changes.map((c) => [c.id, c]));
+  const because = new Map<string, string>();
+  for (const { id, endsOn } of changes) {
+    const pay = live.get(id);
+    if (pay?.kind !== "income" || !pay.ends_on || !endsOn || endsOn === pay.ends_on) continue;
+    const days = (Date.parse(endsOn) - Date.parse(pay.ends_on)) / DAY;
+    for (const b of live.values()) {
+      if (b.kind !== "benefit" || b.person !== pay.person || !b.starts_on || b.starts_on <= pay.ends_on) continue;
+      // a date the person chose for the benefit itself wins
+      all.set(b.id, { startsOn: plusDays(b.starts_on, days), ...(b.ends_on ? { endsOn: plusDays(b.ends_on, days) } : {}), ...all.get(b.id), id: b.id });
+      because.set(b.id, id);
+    }
+  }
+  return { all: [...all.values()], because };
 }
 
 /** Facts a person can imagine differently. Balances and rates come from statements. */
@@ -324,6 +350,8 @@ export class Household {
                 from fact f where f.session = e.session and f.kind <> 'adult') as shared,
              (select coalesce(jsonb_agg(jsonb_build_object('kind', r.kind, 'title', c.title, 'verdict', r.verdict,
                                                            'amount_before', r.amount_before, 'amount_after', r.amount_after,
+                                                           'saving_after', case when r.kind = 'car_refi' then
+                                                             (select m.value from metrics(s.as_of, r.session) m where m.metric = 'car_saving') end,
                                                            'refused', exists (select 1 from family_decision d
                                                                                where d.kind = r.kind and d.session = r.session and d.choice = 'declined')) order by r.position), '[]')
                 from review r join catalogue c on c.kind = r.kind where r.session = e.session) as verdicts
@@ -355,7 +383,8 @@ export class Household {
   async whatIf(changes: Change[], follow: string[]): Promise<WhatIf> {
     const { session, date } = await this.#lastReview();
     const live = new Map((await liveFacts(this.#db, date, session)).map((f) => [f.id, f]));
-    const imagined = changes.map((change): Fact => {
+    const { all, because } = withBenefits(changes, live);
+    const imagined = all.map((change): Fact => {
       const f = live.get(change.id);
       if (!f || !IMAGINABLE.has(f.kind)) throw new RangeError(`"${change.id}" cannot be changed here`);
       return {
@@ -367,11 +396,16 @@ export class Household {
     const overlay = toOverlay(imagined);
     const titles = new Map((await this.#db.query<{ kind: string; title: string }>("select kind, title from catalogue")).map((c) => [c.kind, c.title]));
     const found = imagined.length > 0 ? await whatIf(this.#db, date, session, imagined) : [];
+    const now = await metrics(this.#db, date, session);
+    const then = imagined.length > 0 ? await metrics(this.#db, date, session, overlay) : now;
+    const changed = new Set(changes.map((c) => c.id));
+    const causeOf = (id: string) => (changed.has(id) ? id : (because.get(id) ?? id));
     const verdicts = found.map(({ cause_fact_ids, ...v }): WhatIfVerdict => {
-      const card: WhyCard = { ...v, title: titles.get(v.kind)!, as_of: date, premises: [], causes: [], facts: [], refusal: null };
+      const saving = v.kind === "car_refi" ? { saving_before: now.car_saving ?? null, saving_after: then.car_saving ?? null } : { saving_before: null, saving_after: null };
+      const card: WhyCard = { ...v, ...saving, title: titles.get(v.kind)!, as_of: date, premises: [], causes: [], facts: [], refusal: null };
       return {
-        kind: v.kind, title: card.title, verdict: v.verdict, amount_before: v.amount_before, amount_after: v.amount_after,
-        text: noteFor(toBrief(card)), causes: cause_fact_ids.map((id) => id.replace(/^what-if:/, "")),
+        kind: v.kind, title: card.title, verdict: v.verdict, amount_before: v.amount_before, amount_after: v.amount_after, ...saving,
+        text: noteFor(toBrief(card)), causes: [...new Set(cause_fact_ids.map((id) => causeOf(id.replace(/^what-if:/, ""))))],
       };
     });
     const standing: { kind: string; verdict: VerdictName }[] = imagined.length > 0 ? verdicts
@@ -379,9 +413,9 @@ export class Household {
     const offers = PATH.filter((kind) => standing.some((v) => v.kind === kind && !["done", "no_longer_holds", "needs_answer"].includes(v.verdict)));
     const followed = follow.length > 0 ? await adviceEffect(this.#db, date, session, follow.filter((kind) => offers.includes(kind)), overlay) : [];
     return {
-      now: await metrics(this.#db, date, session),
-      after: await metrics(this.#db, date, session, [...overlay, ...followed]),
+      now, after: followed.length > 0 ? await metrics(this.#db, date, session, [...overlay, ...followed]) : then,
       verdicts, offers: offers.map((kind) => ({ kind, title: titles.get(kind)! })),
+      moved: all.filter((c) => because.has(c.id)).map((c) => ({ id: c.id, startsOn: c.startsOn!, endsOn: c.endsOn ?? null })),
     };
   }
 
@@ -472,7 +506,7 @@ export class Household {
       note: DISCLAIMER, session: event.session, date: event.happened_on, title: event.title,
       previous: before?.content_hash ?? null,
       summary: notes.get(SUMMARY),
-      advice: cards.map((c) => ({ kind: c.kind, title: c.title, verdict: c.verdict, before: c.amount_before, after: c.amount_after, because: notes.get(c.kind) })),
+      advice: cards.map((c) => ({ kind: c.kind, title: c.title, verdict: c.verdict, before: c.amount_before, after: c.amount_after, ...(c.saving_after === null ? {} : { frees: c.saving_after }), because: notes.get(c.kind) })),
     }, null, 2);
     const hash = createHash("sha256").update(body).digest("hex");
     await this.#db.query("insert into plan_version (session, content_hash) values ($1, $2) on conflict (session) do nothing", [event.session, hash]);

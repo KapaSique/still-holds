@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { claudeWriter, type Understood, type Writer, writerFromEnv } from "../src/agents/claude.ts";
 import { checkNumbers } from "../src/agents/numbers.ts";
 import { agentFor, SPECIALISTS } from "../src/agents/specialists.ts";
-import { noteFor, toBrief } from "../src/agents/templates.ts";
+import { amount, noteFor, toBrief } from "../src/agents/templates.ts";
 import { OPENINGS } from "../src/story/private.ts";
 import { play, stage } from "./play.ts";
 
@@ -29,6 +29,29 @@ describe("explanations", () => {
         expect(checkNumbers(noteFor(brief), [], [JSON.stringify(brief)]), noteFor(brief)).toBe(true);
       }
     }
+  });
+
+  it("says what refinancing frees and what the new payment is, never the payment alone", async () => {
+    const s = await stage();
+    const refi = [];
+    for (const n of [1, 2, 3]) refi.push((await play(s, n)).report.advice.find((a) => a.card.kind === "car_refi"));
+    const [january, , october] = refi;
+    expect(toBrief(january!.card).amountAfter).toBe("frees $105 a month, new payment $205");
+    expect(january!.text).toBe("Frees $105 a month, new payment $205.");
+    expect(october!.text).toMatch(/Maya and Daniel said no before.* Frees \$105 a month, new payment \$205\.$/);
+    const shown = (await s.home.timeline()).flatMap((t) => t.verdicts).filter((v) => v.kind === "car_refi");
+    expect(shown.map((v) => amount(v.kind, v.amount_after, v.saving_after))).toEqual(Array(2).fill("frees $105 a month, new payment $205"));
+    // with the loan already cheaper the payment is still called a payment
+    expect(amount("car_refi", 205)).toBe("new payment $205 a month");
+  });
+
+  it("puts what was true before in the past tense", async () => {
+    const s = await stage();
+    const texts: string[] = [];
+    for (const n of [1, 2, 3]) texts.push(...(await play(s, n)).report.advice.map((a) => a.text));
+    const before = texts.flatMap((t) => t.match(/Before, [^;]+;/g) ?? []);
+    expect(before).toContain("Before, later months left $69 each;");
+    expect(before.join()).not.toMatch(/\b(is|has|leave|fall|covers|charges|frees)\b/);
   });
 
   it("uses the model's words when every number in them was given to it", async () => {

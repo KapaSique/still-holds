@@ -31,7 +31,7 @@ export function Why({ session, advice, onClose }: { session: number; advice: Pla
           <StackItem size="fill"><Heading level={2} type="display-3" textWrap="balance">{card.title}</Heading></StackItem>
           <StackItem><Button label="Close" size="sm" onClick={onClose} /></StackItem>
         </HStack>
-        <Text as="p"><Text weight="semibold">{VERDICT[card.verdict]}</Text>, <Amount kind={card.kind} verdict={card.verdict} before={card.amount_before} after={card.amount_after} /></Text>
+        <Text as="p"><Text weight="semibold">{VERDICT[card.verdict]}</Text>, <Amount of={card} /></Text>
       </VStack>
 
       <Part title={card.verdict === "reopened" ? "What your “no” stood on" : card.verdict === "done" ? "What it was for" : "What it stands on"}>

@@ -580,6 +580,8 @@ create or replace function why_card(p_kind text, p_session int) returns jsonb la
   select jsonb_build_object(
       'kind', r.kind, 'title', c.title, 'verdict', r.verdict, 'as_of', r.as_of,
       'amount_before', r.amount_before, 'amount_after', r.amount_after,
+      'saving_before', case when r.kind = 'car_refi' then (select value from prev_m where metric = 'car_saving') end,
+      'saving_after', case when r.kind = 'car_refi' then (select value from now_m where metric = 'car_saving') end,
       'metric', r.metric, 'value_before', r.value_before, 'value_after', r.value_after,
       'premises', (select jsonb_agg(jsonb_build_object('role', p.role, 'group', p.grp, 'metric', p.metric, 'op', p.op, 'threshold', p.threshold,
                                                        'before', b.value, 'after', n.value,

@@ -63,7 +63,10 @@ export interface SharedFact {
   meko_memory_id: string | null;
 }
 
-export interface WhyCard extends Omit<Verdict, "cause_fact_ids"> {
+/** What the advice frees each month when its amount says something else: a refinanced loan's amount is the new payment. */
+export interface Saving { saving_before: number | null; saving_after: number | null }
+
+export interface WhyCard extends Omit<Verdict, "cause_fact_ids">, Saving {
   title: string;
   as_of: string;
   premises: {

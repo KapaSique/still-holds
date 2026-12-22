@@ -148,7 +148,7 @@ function Talk({ room, send }: { room: RoomView; send: Send }) {
         <SegmentedControlItem value="ask" label="Ask about your notes" />
       </SegmentedControl>
       <ChatComposer elevation="none" value={draft} onChange={setDraft} onSubmit={submit} isDisabled={isBusy}
-        placeholder={mode === "tell" ? "What is new? This stays in your room." : "Why did I not tell Daniel about the $200?"} />
+        placeholder={mode === "tell" ? "What is new? This stays in your room." : (room.example ?? "Ask about anything you said here.")} />
     </VStack>
   );
 }

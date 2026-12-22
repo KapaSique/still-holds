@@ -73,16 +73,18 @@ const RULE: Record<string, string> = {
 export const ruleFor = ({ metric, op, threshold }: { metric: string; op: string; threshold: number }): string =>
   RULE[`${metric} ${op} ${threshold}`] ?? `${metric} ${op} ${threshold}`;
 
-const AMOUNT: Record<string, (n: number) => string> = {
+const AMOUNT: Record<string, (n: number, saving?: number | null) => string> = {
   flex_cap: (n) => `up to ${usd(n)} a month`,
   flex_cut: (n) => `down to ${usd(n)} a month`,
   trip: (n) => `${usd(n)} once`,
   childcare_delay: (n) => `frees ${usd(n)} a month`,
+  // the amount is what the family would pay, so it never stands alone: it would read as money saved
+  car_refi: (n, saving) => (saving ? `frees ${usd(saving)} a month, new payment ${usd(n)}` : `new payment ${usd(n)} a month`),
 };
 
-export const amount = (kind: string, n: number | null) => {
+export const amount = (kind: string, n: number | null, saving?: number | null) => {
   if (n === null) return null;
-  return n === 0 ? "$0 a month until there is money for it" : (AMOUNT[kind] ?? ((x: number) => `${usd(x)} a month`))(n);
+  return n === 0 ? "$0 a month until there is money for it" : (AMOUNT[kind] ?? ((x: number) => `${usd(x)} a month`))(n, saving);
 };
 export const measure = (metric: string | null, n: number | null) => (metric === null || n === null ? null : (MEASURE[metric]?.(n) ?? null));
 
@@ -93,8 +95,8 @@ export function toBrief(card: WhyCard): Brief {
     kind: card.kind,
     title: card.title,
     verdict: VERDICT[card.verdict],
-    amountBefore: amount(card.kind, card.amount_before),
-    amountAfter: amount(card.kind, card.amount_after),
+    amountBefore: amount(card.kind, card.amount_before, card.saving_before),
+    amountAfter: amount(card.kind, card.amount_after, card.saving_after),
     measureBefore: measure(card.metric, card.value_before),
     measureAfter: measure(card.metric, card.value_after),
     causes: card.causes.map((c) => `${SOURCE[c.shared_by] ?? `${c.shared_by} said`}: "${c.wording}"`),
@@ -103,19 +105,23 @@ export function toBrief(card: WhyCard): Brief {
 }
 
 const sentence = (text: string | null) => text && `${text[0]!.toUpperCase()}${text.slice(1)}${/[.!?]"?$/.test(text) ? "" : "."}`;
+const PAST: Record<string, string> = { is: "was", has: "had", leave: "left", fall: "fell", covers: "covered", charges: "charged", frees: "freed" };
+/** A measure as it was at the last review. The verbs are the ones MEASURE uses. */
+const past = (measured: string) => measured.replace(/\b(is|has|leave|fall|covers|charges|frees)\b/g, (verb) => PAST[verb]!);
 const join = (...parts: (string | null | false | undefined)[]) => parts.filter(Boolean).map((p) => sentence(p as string)).join(" ");
 
 /** The text shown when no model is set up, or when its text failed the number check. */
 export function noteFor(b: Brief): string {
   const changed = b.measureBefore && b.measureAfter && b.measureBefore !== b.measureAfter
-    ? `Before, ${b.measureBefore}; now ${b.measureAfter}` : b.measureAfter && `Now ${b.measureAfter}`;
+    ? `Before, ${past(b.measureBefore)}; now ${b.measureAfter}` : b.measureAfter && `Now ${b.measureAfter}`;
   switch (b.verdict) {
     case VERDICT.done: return join("Done", b.measureAfter, ...b.causes);
     case VERDICT.needs_answer: return join("A fact behind this is missing or out of date, so we ask instead of guessing");
     case VERDICT.holds: return join(`Nothing it rests on has changed: ${b.amountAfter}`);
     case VERDICT.holds_new_amount: return join(`Still right, but the amount goes from ${b.amountBefore} to ${b.amountAfter}`, b.measureAfter, ...b.causes);
-    case VERDICT.reopened: return join(b.refusal, changed, ...b.causes, `It would now be ${b.amountAfter}`);
-    case VERDICT.new: return join(b.amountAfter, b.measureAfter, ...b.causes);
+    case VERDICT.reopened: return join(b.refusal, changed, ...b.causes, b.amountAfter);
+    // the refinancing amount already says what the measure would repeat
+    case VERDICT.new: return join(b.amountAfter, b.kind !== "car_refi" && b.measureAfter, ...b.causes);
     default: return join(changed, ...b.causes);
   }
 }

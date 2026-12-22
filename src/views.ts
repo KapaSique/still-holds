@@ -65,5 +65,7 @@ export interface RoomView {
   cards: ShareCard[];
   kept: string[];
   suggestion: string | null;
+  /** A question about something this person already said here. It comes with the room, so nobody reads the other's. */
+  example: string | null;
   notice: string | null;
 }

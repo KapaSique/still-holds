@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Api, createApi, type World } from "../src/api.ts";
 import { ShareError } from "../src/household.ts";
@@ -218,6 +219,48 @@ describe("the private room", () => {
   });
 });
 
+describe("whose words are on the screen", () => {
+  const lines = (person: string) => LINES.filter((l) => l.person === person);
+  const money = (text: string) => text.match(/\$[\d,]*\d/g) ?? [];
+
+  it("Daniel's room never holds a word of Maya's story, hints included, nor hers a word of his", async () => {
+    const s = await serve();
+    for (let session = 0; session <= 3; session++) {
+      if (session > 0) await checkIn(s, session);
+      for (const [person, token, other] of [["Daniel", s.daniel, "Maya"], ["Maya", s.maya, "Daniel"]] as const) {
+        const room = JSON.stringify((await s.call("GET", "/room", token)).body);
+        for (const line of lines(other)) {
+          for (const word of [line.says, line.reply, line.asks, ...line.remember, ...line.keeps, ...line.cards.map((c) => c.text)]) {
+            expect(room, `${person}, check-in ${session}: ${word}`).not.toContain(JSON.stringify(word).slice(1, -1));
+          }
+        }
+      }
+    }
+  });
+
+  it("offers an example question only about what this person already said, and it finds an answer", async () => {
+    const s = await serve();
+    const example = async (token: string) => (await s.call("GET", "/room", token)).body.example;
+    expect([await example(s.maya), await example(s.daniel)]).toEqual([null, null]);
+    for (const session of [1, 2, 3]) {
+      await checkIn(s, session);
+      for (const [person, token] of [["Maya", s.maya], ["Daniel", s.daniel]] as const) {
+        const asks = lines(person).findLast((l) => l.session <= session)!.asks;
+        expect(await example(token)).toBe(asks);
+        const { body } = await s.call("POST", "/room/ask", token, { question: asks });
+        expect(body.lines.at(-1).found.length, asks).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it("the words built into the screens are nobody's story: both adults read them, before anyone shared anything", () => {
+    const web = new URL("../web/", import.meta.url);
+    const screens = readdirSync(web).filter((f) => /\.(tsx?|html)$/.test(f)).map((f) => readFileSync(new URL(f, web), "utf8")).join("\n");
+    const told = LINES.flatMap((l) => [l.asks, ...l.keeps, ...money([l.says, l.asks, ...l.cards.map((c) => c.text)].join(" "))]);
+    for (const word of [...told, "baby", "pregnan", "summer trip", "$1,140"]) expect(screens, word).not.toContain(word);
+  });
+});
+
 describe("what if", () => {
   it("answers on temporary facts and writes nothing", async () => {
     const s = await serve();
@@ -244,6 +287,34 @@ describe("what if", () => {
     expect(await ask({ changes: [], follow: ["childcare_delay", "flex_cut", "car_refi"] })).toBe(274);
     // half of $700, not half of the $900 the plan knows
     expect(await ask({ changes: [{ id: "flexible", value: 700 }], follow: ["flex_cut"] })).toBe(-1431 + 900 - 350);
+  });
+
+  it("a benefit that waits for the contract to end waits for the new end too", async () => {
+    const s = await serve();
+    await s.call("POST", "/story", s.maya, { through: 3 });
+    const ask = async (...changes: unknown[]) => (await s.call("POST", "/what-if", s.maya, { changes, follow: [] })).body;
+
+    const extended = await ask({ id: "daniel_contract_ends", endsOn: "2028-04-30" });
+    expect(extended.moved).toEqual([{ id: "daniel_benefit", startsOn: "2028-05-01", endsOn: null }]);
+    // $2,800 from November to April instead of $1,300: never both
+    expect(extended.after.surplus).toBe(extended.now.surplus + 2800 - 1300);
+    expect(extended.after.steady_surplus).toBe(-1431);
+    // $7,895 saved, November -$341 on leave pay, five months of +$69, then -$1,431: gone in the sixth of those
+    expect(extended.after.months_until_empty).toBe(12);
+    expect(extended.verdicts.map((v: any) => v.verdict)).toEqual(Array(4).fill("holds"));
+    // the person changed the contract, so nothing is blamed on the benefit
+    const better = await ask({ id: "daniel_contract_ends", endsOn: "2028-04-30", value: 3500 });
+    expect(better.verdicts.find((v: any) => v.kind === "buffer_6m")).toMatchObject({ verdict: "holds_new_amount", causes: ["daniel_contract_ends"] });
+
+    // a day picked by hand, in the middle of a month, and one that is earlier
+    expect((await ask({ id: "daniel_contract_ends", endsOn: "2028-01-15" })).moved).toEqual([{ id: "daniel_benefit", startsOn: "2028-01-16", endsOn: null }]);
+    expect((await ask({ id: "daniel_contract_ends", endsOn: "2027-10-10" })).moved).toEqual([{ id: "daniel_benefit", startsOn: "2027-10-11", endsOn: null }]);
+    // what the person changed in the benefit itself stays
+    const both = await ask({ id: "daniel_benefit", value: 1000 }, { id: "daniel_contract_ends", endsOn: "2028-04-30" });
+    expect(both.after.steady_surplus).toBe(-1431 - 300);
+    expect(both.after.surplus).toBe(extended.after.surplus);
+    // other changes leave the benefit where it was
+    for (const change of [{ id: "daniel_contract_ends", value: 2900 }, { id: "maya_salary", endsOn: "2027-12-31" }, { id: "rent", value: 1 }]) expect((await ask(change)).moved, change.id).toEqual([]);
   });
 
   it("refuses what it cannot calculate", async () => {

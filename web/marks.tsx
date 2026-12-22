@@ -7,7 +7,7 @@ import { VStack } from "@astryxdesign/core/VStack";
 import * as stylex from "@stylexjs/stylex";
 import type { ReactNode, SVGProps } from "react";
 import { amount } from "../src/agents/templates.ts";
-import type { VerdictName } from "../src/engine/types.ts";
+import type { Saving, VerdictName } from "../src/engine/types.ts";
 import type { PremiseView } from "../src/views.ts";
 import { capital } from "./words.ts";
 
@@ -104,9 +104,10 @@ export function Struck({ children, isStriking = false }: { children: ReactNode; 
 }
 
 /** The amount as an amended line: the old one struck out, the new one written in after it. */
-export function Amount({ kind, verdict, before, after }: { kind: string; verdict: VerdictName; before: number | null; after: number | null }) {
-  const was = amount(kind, before);
-  const now = amount(kind, after);
+export function Amount({ of }: { of: { kind: string; verdict: VerdictName; amount_before: number | null; amount_after: number | null } & Saving }) {
+  const { kind, verdict } = of;
+  const was = amount(kind, of.amount_before, of.saving_before);
+  const now = amount(kind, of.amount_after, of.saving_after);
   if (verdict === "holds_new_amount" && was && now) {
     return (
       <Text hasTabularNumbers>

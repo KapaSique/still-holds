@@ -54,7 +54,7 @@ export function Sessions({ home }: Shared) {
               {reviewed.map((s) => {
                 const v = s.verdicts.find((x) => x.kind === kind);
                 if (!v) return <TableCell key={s.session}><VisuallyHidden>Not part of this plan</VisuallyHidden></TableCell>;
-                const shown = v.verdict === "no_longer_holds" || v.verdict === "done" ? null : amount(kind, v.amount_after);
+                const shown = v.verdict === "no_longer_holds" || v.verdict === "done" ? null : amount(kind, v.amount_after, v.saving_after);
                 return (
                   <TableCell key={s.session}>
                     <VStack gap={1}>

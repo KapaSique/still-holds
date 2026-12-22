@@ -8,7 +8,7 @@ import type { Db } from "./engine/db.ts";
 import type { WhyCard } from "./engine/types.ts";
 import { DISCLAIMER, type Household, type SessionReport, ShareError } from "./household.ts";
 import { playSession } from "./story/play.ts";
-import { LINES, OPENINGS } from "./story/private.ts";
+import { LINES, OPENINGS, type StoryLine } from "./story/private.ts";
 import type { CardView, HomeView, Line, PlanView, RoomView, SessionView, StatusView, WhyView } from "./views.ts";
 
 export interface World {
@@ -95,9 +95,11 @@ export function createApi(first: World, restart?: () => Promise<World>) {
   async function room(person: string, notice: string | null = null): Promise<RoomView> {
     const lines = talk(person);
     const open = (await sessions()).findLast((s) => s.status === "open");
-    const prepared = LINES.find((l) => l.person === person && l.session === open?.session && !lines.some((said) => said.from === person && said.text === l.says));
+    const wasSaid = (l: StoryLine) => lines.some((said) => said.from === person && said.text === l.says);
+    const own = LINES.filter((l) => l.person === person);
+    const prepared = own.find((l) => l.session === open?.session && !wasSaid(l));
     const notes = await world.home.privateNotes(person);
-    return { person, session: open?.session ?? null, lines, cards: world.home.cardsFor(person), kept: notes.kept, suggestion: prepared?.says ?? null, notice: notice ?? notes.notice };
+    return { person, session: open?.session ?? null, lines, cards: world.home.cardsFor(person), kept: notes.kept, suggestion: prepared?.says ?? null, example: own.findLast(wasSaid)?.asks ?? null, notice: notice ?? notes.notice };
   }
 
   const plan = async (report: SessionReport): Promise<PlanView> => ({

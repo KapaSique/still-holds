@@ -10,6 +10,8 @@ import { SESSIONS } from "./sessions.ts";
 export interface StoryLine extends ScriptedLine {
   session: number;
   keeps: string[];
+  /** A question this person could ask their own notes afterwards. Only their own room may show it. */
+  asks: string;
 }
 
 const FACTS = new Map(SESSIONS.flatMap((s) => s.facts).map((f) => [f.id, f]));
@@ -28,6 +30,7 @@ export const LINES: StoryLine[] = [
     remember: ["The $200 a month goes to Maya's brother Theo, who is in recovery. Daniel does not know."],
     cards: [card("maya_salary"), card("maya_commitment"), card("flexible"), card("trip_goal")],
     keeps: ["Theo", "recovery", "brother"],
+    asks: "Why did I not tell Daniel about the $200?",
   },
   {
     person: "Daniel", session: 1,
@@ -36,6 +39,7 @@ export const LINES: StoryLine[] = [
     remember: ["Daniel earns $3,300 a month. Norwell may not renew the contract, and Maya does not know."],
     cards: [card("daniel_income"), card("house_goal")],
     keeps: ["3,300", "3300", "Norwell", "renew"],
+    asks: "Why does the plan use $2,800 for me?",
   },
   {
     person: "Maya", session: 2,
@@ -44,6 +48,7 @@ export const LINES: StoryLine[] = [
     remember: ["Dr. Quill ordered extra scans. Maya is frightened and wants to keep it private."],
     cards: [card("baby", "A baby is due in September"), card("baby_costs"), card("maya_leave"), card("childcare")],
     keeps: ["Quill", "scans", "frightened"],
+    asks: "Who wants the extra scans?",
   },
   {
     person: "Daniel", session: 3,
@@ -52,6 +57,7 @@ export const LINES: StoryLine[] = [
     remember: ["Daniel knew since the summer that Norwell would not renew the contract, and felt ashamed."],
     cards: [card("daniel_contract_ends", "Daniel's contract ends"), card("daniel_benefit")],
     keeps: ["Norwell", "renew", "since the summer", "ashamed"],
+    asks: "Since when did I know about the contract?",
   },
 ];
 

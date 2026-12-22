@@ -46,6 +46,7 @@ function Footer({ status }: { status: StatusView }) {
   );
 }
 
+// Both adults read this before either has shared anything, so it must not come from their story.
 const EXAMPLE = { group: 1, role: "reason", op: "=", metric: "", threshold: 0, before: null, after: null, beforeText: null } as const;
 
 function Door({ status }: { status: StatusView }) {
@@ -69,11 +70,10 @@ function Door({ status }: { status: StatusView }) {
                 </Text>
               </VStack>
               <VStack gap={3}>
-                <Heading level={2}>Take the summer trip</Heading>
+                <Heading level={2}>Pay extra on the credit card</Heading>
                 <Footing isTall isFalling premises={[
-                  { ...EXAMPLE, rule: "The trip is still ahead", held: true, holds: true, afterText: null },
-                  { ...EXAMPLE, rule: "Nothing has to be saved by a deadline", held: true, holds: false, afterText: "$1,140 a month has to be saved for the baby" },
-                  { ...EXAMPLE, rule: "Later months do not run short", held: true, holds: true, afterText: null },
+                  { ...EXAMPLE, rule: "The card charges 10% a year or more", held: true, holds: true, afterText: null },
+                  { ...EXAMPLE, rule: "Later months do not run short", held: true, holds: false, afterText: "later months fall $90 short" },
                 ]} />
               </VStack>
               <VStack gap={3}>

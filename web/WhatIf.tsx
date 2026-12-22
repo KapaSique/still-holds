@@ -102,7 +102,7 @@ function Desk({ start }: { start: Start }) {
   const facts = (
     <VStack key="facts" as="section" gap={3} xstyle={styles.facts}>
       <Heading level={2}>What the family knows</Heading>
-      {start.facts.map((f) => <FactRow key={f.id} fact={f} change={changes[f.id]} onChange={(next) => change(f, next)} date={start.date} />)}
+      {start.facts.map((f) => <FactRow key={f.id} fact={f} change={changes[f.id]} moved={result.moved.find((m) => m.id === f.id)} onChange={(next) => change(f, next)} date={start.date} />)}
     </VStack>
   );
   const outcome = (
@@ -128,7 +128,7 @@ function Desk({ start }: { start: Start }) {
             <Text weight="semibold">{VERDICT[v.verdict]}</Text>
             <HStack gap={2} justify="between" wrap="wrap">
               <Heading level={3}>{v.verdict === "no_longer_holds" ? <Struck>{v.title}</Struck> : v.title}</Heading>
-              <Amount kind={v.kind} verdict={v.verdict} before={v.amount_before} after={v.amount_after} />
+              <Amount of={v} />
             </HStack>
             {v.causes.map((id) => byId.get(id)).filter((f) => f !== undefined).map((f) => <Text key={f.id} type="supporting">Because you changed: “{f.wording}”</Text>)}
           </VStack>
@@ -160,28 +160,28 @@ function Desk({ start }: { start: Start }) {
 
 function Money({ now, after }: Pick<Imagined, "now" | "after">) {
   const [was, is] = [measure("steady_surplus", now.steady_surplus ?? null), measure("steady_surplus", after.steady_surplus ?? null)];
-  const months = after.months_until_empty;
+  const [planned, months] = [now.months_until_empty, after.months_until_empty];
   return (
     <VStack gap={0.5}>
       <Text type="large" weight="semibold" as="p">{capital(is ?? "nobody knows what later months leave")}.</Text>
       {was && was !== is && <Text as="p">In the plan, {was}.</Text>}
-      {months != null && (after.steady_surplus ?? 0) < 0 && <Text as="p">The savings would last {months} {months === 1 ? "month" : "months"}.</Text>}
+      {months != null && (after.steady_surplus ?? 0) < 0 && <Text as="p">The savings would last {months} {months === 1 ? "month" : "months"}{planned != null && planned !== months && `, not ${planned} as in the plan`}.</Text>}
     </VStack>
   );
 }
 
-function FactRow({ fact, change, onChange, date }: { fact: LiveFact; change?: Change; onChange: (next: Omit<Change, "id">) => void; date: string }) {
+function FactRow({ fact, change, moved, onChange, date }: { fact: LiveFact; change?: Change; moved?: Imagined["moved"][number]; onChange: (next: Omit<Change, "id">) => void; date: string }) {
   const isPercent = fact.kind === "leave";
   return (
     <VStack gap={3}>
       <Divider />
       <HStack gap={2} align="center" wrap="wrap">
-        <Text as="p" weight={change ? "semibold" : "normal"} xstyle={styles.wording}>“{fact.wording}”{change && " Changed in this draft."}</Text>
+        <Text as="p" weight={change || moved ? "semibold" : "normal"} xstyle={styles.wording}>“{fact.wording}”{change && " Changed in this draft."}{moved && ` In this draft it starts on ${longDate(moved.startsOn)}, once ${fact.person}'s pay ends.`}</Text>
         {fact.value !== null && (
           <NumberInput label={`${isPercent ? "Percent of pay" : "Dollars"}: ${fact.wording}`} isLabelHidden formatValue={isPercent ? (n) => `${n}%` : usd} isWheelEnabled={false} size="sm" width={92} min={0} max={1_000_000} value={change?.value ?? fact.value} onChange={(value) => onChange({ value })} />
         )}
         {HAS_END.has(fact.kind) && (
-          <DateInput label={`Ends on: ${fact.wording}`} isLabelHidden placeholder="No end date" format={longDate} size="sm" width={196} min={date as Day as never} value={(change?.endsOn ?? fact.ends_on ?? undefined) as never} onChange={(endsOn) => onChange({ endsOn })} />
+          <DateInput label={`Ends on: ${fact.wording}`} isLabelHidden placeholder="No end date" format={longDate} size="sm" width={196} min={date as Day as never} value={(change?.endsOn ?? moved?.endsOn ?? fact.ends_on ?? undefined) as never} onChange={(endsOn) => onChange({ endsOn })} />
         )}
       </HStack>
     </VStack>
