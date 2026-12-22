@@ -19,7 +19,9 @@ type Json = Record<string, any>;
 
 function codeFor(status: number, code = "", detail = ""): MekoErrorCode {
   const said = `${code} ${detail}`.toLowerCase();
-  if (status === 402 || status === 429 || /limit|quota/.test(said)) return "limit_reached";
+  // "limit" alone is not enough: rate limits, page limits and "access limited" say it too
+  if (status === 402 || /limit[_ ](exceeded|reached)|(plan|usage|storage)[_ ]limit|quota/.test(said) && status < 500) return "limit_reached";
+  if (status === 429) return "busy";
   if (status === 401 || status === 403 || /access_denied|forbidden|datapack not found/.test(said)) return "access_denied";
   if (status === 404 || /not_found|not found/.test(said)) return "not_found";
   return status >= 500 ? "unreachable" : "rejected";

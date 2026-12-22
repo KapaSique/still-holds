@@ -4,7 +4,7 @@ import { MekoError, type MekoPort } from "../src/meko/port.ts";
 const TOOLS: Record<string, { required: string[]; accepts: string[] }> =
   JSON.parse(readFileSync(new URL("./fixtures/meko-tools.json", import.meta.url), "utf8"));
 
-const ERROR_CODE = { access_denied: "datapack_access_denied", not_found: "not_found", limit_reached: "plan_limit", unreachable: "x", rejected: "x" };
+const ERROR_CODE = { access_denied: "datapack_access_denied", not_found: "not_found", limit_reached: "plan_limit", busy: "x", unreachable: "x", rejected: "x" };
 
 /**
  * Meko Cloud's wire format in front of a stub account: argument checks from the real tool list and

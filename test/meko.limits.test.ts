@@ -55,8 +55,8 @@ describe("what goes wrong on the wire", () => {
     connectCloud({ key: "secret-key", meter: new Meter(), fetch: async () => new Response(body, { status, headers: { "content-type": type } }) });
 
   it.each([
-    [401, "{}", "access_denied"], [402, "{}", "limit_reached"], [429, "{}", "limit_reached"],
-    [500, "oops", "unreachable"], [502, "<html>", "unreachable"], [200, "<html>", "rejected"], [400, "{}", "rejected"],
+    [401, "{}", "access_denied"], [402, "{}", "limit_reached"], [429, "retry in 1s, rate limit", "busy"], [403, "access limited to members", "access_denied"],
+    [500, "oops", "unreachable"], [503, "Worker exceeded resource limits", "unreachable"], [429, "monthly quota used", "limit_reached"], [502, "<html>", "unreachable"], [200, "<html>", "rejected"], [400, "{}", "rejected"],
   ])("HTTP %i %s is %s", async (status, body, code) => {
     await expect(reply(status, body).listShared(at)).rejects.toMatchObject({ code });
   });

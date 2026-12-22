@@ -1,7 +1,7 @@
-import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import type { Fact } from "../engine/types.ts";
 import type { UnderstoodCard } from "./claude.ts";
-import { amountsIn, namesMonth } from "./numbers.ts";
+import { amountsIn, checkNumbers, percentsIn, saysDate } from "./numbers.ts";
 import { usd } from "./templates.ts";
 
 /** A sentence somebody may show to the family. Until they approve it, only they can see it. */
@@ -16,6 +16,8 @@ export interface ShareCard {
   /** Said by the record but not by the text. Sharing is refused until this is empty. */
   unsaid: string[];
   status: "proposed" | "shared" | "declined";
+  /** The day it was said, which tells what "in May" means. */
+  saidOn: string;
   fact: Fact;
   headline?: string;
 }
@@ -25,16 +27,28 @@ const NAMES: Record<string, string> = {
   commitment: "a commitment, no reason given", child: "a child", one_off: "a cost with a deadline", goal: "a goal",
 };
 
+/** Kinds that are news in themselves, and the words that tell the news. */
+const REVEALING: Record<string, { news: string; said: RegExp }> = {
+  child: { news: "a child", said: /\b(bab(?:y|ies)|child|children|kids?|newborn|twins|son|daughter|adopt\w*)\b/i },
+  leave: { news: "leave from work", said: /\b(leave|maternity|paternity|sabbatical|time off|off work)\b/i },
+  benefit: { news: "a benefit", said: /\b(benefits?|allowance|welfare|unemployment)\b/i },
+};
+
+/** What the family already knows from the fact a card replaces. */
+export type Known = Pick<Fact, "kind" | "value" | "label" | "startsOn" | "endsOn" | "wording">;
+
 const longDate = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 const amount = (fact: Fact) => (fact.kind === "leave" ? `${fact.value}% of pay` : usd(fact.value!));
 
-function recorded(fact: Fact, headline?: string): string[] {
+function recorded(fact: Fact, { known, besides = [] }: Pick<CardContext, "known" | "besides">, headline?: string): string[] {
   return [
     `Kind: ${NAMES[fact.kind] ?? fact.kind}`,
     fact.label && `Label: ${fact.label}`,
     fact.value != null && `Amount: ${amount(fact)}`,
     fact.startsOn && `From: ${longDate(fact.startsOn)}`,
     fact.endsOn && `Until: ${longDate(fact.endsOn)}`,
+    known && `Replaces: "${known.wording}"`,
+    ...(known ? [] : besides.map((wording) => `In addition to: "${wording}"`)),
     headline && `Headline: ${headline}`,
   ].filter((line): line is string => Boolean(line));
 }
@@ -44,29 +58,46 @@ function recorded(fact: Fact, headline?: string): string[] {
  * from the fact this one replaces is no news. Without this check "plan on less from me" could carry
  * the real salary in a column nobody approved.
  */
-export function unsaid(fact: Fact, text: string, known?: Pick<Fact, "value" | "label" | "startsOn" | "endsOn">): string[] {
+export function unsaid(fact: Fact, text: string, today: string, known?: Known): string[] {
   const missing: string[] = [];
-  if (fact.value != null && fact.value !== known?.value && !amountsIn(text).includes(fact.value)) missing.push(amount(fact));
+  const reveals = REVEALING[fact.kind];
+  if (reveals && fact.kind !== known?.kind && !reveals.said.test(text)) missing.push(`that this is about ${reveals.news}`);
+  if (fact.value != null && fact.value !== known?.value && !(fact.kind === "leave" ? percentsIn : amountsIn)(text).includes(fact.value)) missing.push(amount(fact));
   for (const day of ["startsOn", "endsOn"] as const) {
     const date = fact[day];
-    if (date && date !== known?.[day] && !namesMonth(text, date)) missing.push(longDate(date));
+    if (date && date !== known?.[day] && !saysDate(text, date, today)) missing.push(longDate(date));
   }
   if (fact.label && fact.label !== known?.label && !text.toLowerCase().includes(fact.label.toLowerCase())) missing.push(`"${fact.label}"`);
   return missing;
 }
 
+const SMALL_WORDS = new Set("a an and are at by due for from in is it its my of on our the to we will with".split(" "));
+const wordsOf = (text: string) => (text.toLowerCase().match(/[\p{L}\p{N}$%.,]+/gu) ?? []).map((w) => w.replace(/^[.,]+|[.,]+$/g, "")).filter(Boolean);
+
+/** A headline is a shorter way to say the sentence. With any other word in it, it would be a second message. */
+function headlineFrom(headline: string | undefined, text: string, from: string): string | undefined {
+  const said = new Set([...wordsOf(text), ...SMALL_WORDS, from.toLowerCase(), "s"]);
+  return headline && wordsOf(headline).every((w) => said.has(w)) && checkNumbers(headline, [], [text]) ? headline : undefined;
+}
+
 export interface CardContext {
   from: string;
   session: number;
+  date: string;
   /** The fact this one replaces, when the family already has it. */
-  known?: Pick<Fact, "value" | "label" | "startsOn" | "endsOn">;
+  known?: Known;
+  /** Money of the same kind this person already shared. Without a replacement the plan adds them up. */
+  besides?: string[];
 }
 
-export function toCard(offer: UnderstoodCard, { from, session, known }: CardContext): ShareCard {
+/** The same offer always gets the same id, so telling it twice does not make two cards. */
+export function toCard(offer: UnderstoodCard, { from, session, date, known, besides }: CardContext): ShareCard {
   const about = from === "learning" ? {} : { person: from };
-  const fact: Fact = { ...about, ...offer.fact, id: offer.fact.id ?? `card-${randomUUID()}`, sharedBy: from, wording: offer.text };
+  const id = offer.fact.id ?? `card-${createHash("sha256").update(JSON.stringify([from, session, offer.fact, offer.text])).digest("hex").slice(0, 20)}`;
+  const fact: Fact = { ...about, ...offer.fact, id, sharedBy: from, wording: offer.text };
+  const headline = headlineFrom(offer.headline, offer.text, from);
   return {
-    id: fact.id, from, session, text: offer.text, status: "proposed", fact, headline: offer.headline,
-    recorded: recorded(fact, offer.headline), unsaid: unsaid(fact, offer.text, known),
+    id, from, session, text: offer.text, status: "proposed", saidOn: date, fact, headline,
+    recorded: recorded(fact, { known, besides }, headline), unsaid: unsaid(fact, offer.text, date, known),
   };
 }

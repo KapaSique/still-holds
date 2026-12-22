@@ -83,6 +83,11 @@ create table if not exists plan_version (
   saved        boolean not null default false
 );
 
+-- Learnings the family turned down. A person's own declined card is not kept: even that it existed is private.
+create table if not exists declined_learning (
+  id text primary key
+);
+
 -- Names this household's conversations in Meko, so that a restart finds the same ones.
 create table if not exists app_run (
   id text primary key
@@ -111,7 +116,7 @@ create table if not exists catalogue (
 
 insert into catalogue (kind, position, title) values
   ('card_extra',      1, 'Pay extra on the credit card'),
-  ('baby_fund',       2, 'Save for the baby before September'),
+  ('baby_fund',       2, 'Save for the baby''s first costs'),
   ('buffer_3m',       3, 'Build a 3-month buffer'),
   ('buffer_6m',       4, 'Build a 6-month buffer'),
   ('house',           5, 'Put money toward the house'),

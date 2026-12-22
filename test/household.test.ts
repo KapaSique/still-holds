@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ShareError, type SessionReport } from "../src/household.ts";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { Household, ShareError, type SessionReport } from "../src/household.ts";
+import { review as engineReview } from "../src/engine/engine.ts";
+import { MekoError, type MekoPort } from "../src/meko/port.ts";
 import { LINES, OPENINGS } from "../src/story/private.ts";
 import { SESSIONS } from "../src/story/sessions.ts";
 import { play, stage, type Stage } from "./play.ts";
@@ -46,7 +48,7 @@ describe.each([{ way: "the stub", wire: false }, { way: "the cloud adapter and M
     expect(reports[2]!.path.map((p) => [p.kind, p.steadySurplus])).toEqual([["childcare_delay", -281], ["flex_cut", 169], ["car_refi", 274]]);
     expect(reports.map((r) => r.summary)).toEqual([
       '$1,310 is left each month. It goes like this: $780 for "Pay extra on the credit card", $320 for "Build a 3-month buffer", $210 for "Put money toward the house".',
-      '$1,219 is left each month. It goes like this: $70 for "Pay extra on the credit card", $1,140 for "Save for the baby before September". Later months leave $69 each.',
+      '$1,219 is left each month. It goes like this: $70 for "Pay extra on the credit card", $1,140 for "Save for the baby\'s first costs". Later months leave $69 each.',
       "If nothing changes, later months fall $1,431 short and the savings last 6 months. With the new advice, later months leave $274 each.",
     ]);
   });
@@ -138,7 +140,7 @@ describe("sharing", () => {
     await s.home.openSession(OPENINGS[0]!);
     const [rows, stored] = [await allRows(s), s.meko.dump(s.packs.household)];
     await s.home.hear("Daniel", 1, LINES[1]!.says);
-    for (const card of s.home.cardsFor("Daniel")) s.home.decline(card.id, "Daniel");
+    for (const card of s.home.cardsFor("Daniel")) await s.home.decline(card.id, "Daniel");
     expect(await allRows(s)).toBe(rows);
     expect(s.meko.dump(s.packs.household)).toBe(stored);
     await expect(s.home.share(income(s).id, "Daniel", { text: income(s).text })).rejects.toThrow(ShareError);
@@ -181,7 +183,7 @@ describe("sharing", () => {
     expect(s.home.cardsFor("Maya").filter((c) => c.from === "Daniel")).toEqual([]);
     const notYours = await s.home.share(card.id, "Maya", { text: card.text }).catch((e) => e.message);
     expect(notYours).toBe(await s.home.share("no-such-card", "Maya", { text: "x" }).catch((e) => e.message));
-    expect(() => s.home.decline(card.id, "Maya")).toThrow(ShareError);
+    await expect(s.home.decline(card.id, "Maya")).rejects.toThrow(ShareError);
     expect(income(s).status).toBe("proposed");
   });
 
@@ -212,7 +214,156 @@ describe("sharing", () => {
   });
 });
 
+describe("what an edited sentence may still give away", () => {
+  const toldBy = async (person: "Maya" | "Daniel", session: number) => {
+    const s = await stage();
+    for (let n = 1; n < session; n++) await play(s, n);
+    await s.home.openSession(OPENINGS[session - 1]!);
+    await s.home.hear(person, session, LINES.find((l) => l.person === person && l.session === session)!.says);
+    return s;
+  };
+
+  it("the record cannot say baby, leave or benefit when the sentence does not", async () => {
+    const s = await toldBy("Maya", 2);
+    await expect(s.home.share("baby", "Maya", { text: "Something changes for us in September." })).rejects.toThrow("this is about a child");
+    await expect(s.home.share("maya_leave", "Maya", { text: "Plan on 60% from me September to November." })).rejects.toThrow("leave from work");
+    await expect(s.home.share("maya_leave", "Maya", { text: "I take 60 days of leave from September to November." })).rejects.toThrow("60% of pay");
+    await s.home.share("baby", "Maya", { text: "A child joins us in September." });
+    expect((await s.home.review(2)).title).toBe("April check-in");
+  });
+
+  it("nor a day or a year the sentence gets wrong or leaves out", async () => {
+    const s = await toldBy("Daniel", 3);
+    await expect(s.home.share("daniel_contract_ends", "Daniel", { text: "My contract ends on 15 October." })).rejects.toThrow("31 October 2027");
+    await expect(s.home.share("daniel_contract_ends", "Daniel", { text: "My contract ends in October 2028." })).rejects.toThrow("31 October 2027");
+    await s.home.share("daniel_contract_ends", "Daniel", { text: "My contract ends in October." });
+  });
+
+  it("the card shows which earlier sentence it replaces", async () => {
+    const s = await toldBy("Daniel", 3);
+    expect(s.home.cardsFor("Daniel").find((c) => c.id === "daniel_contract_ends")!.recorded).toContain('Replaces: "Plan on $2,800 a month from me."');
+  });
+});
+
+describe("the private room", () => {
+  it("is never another datapack the person owns, whatever Meko lists first", async () => {
+    for (const joint of ["holiday-2026", "Household"]) {
+      const s = await stage();
+      const other = s.meko.addDatapack(joint, "Maya", ["Daniel"]);
+      const listed = async () => (await s.ports.Maya.datapacks()).sort((a, b) => Number(b.id === other) - Number(a.id === other));
+      const home = new Household({ db: s.db, accounts: { Maya: { ...s.ports.Maya, datapacks: listed }, Daniel: s.ports.Daniel }, script: LINES });
+      await home.openSession(OPENINGS[0]!);
+      expect((await home.hear("Maya", 1, LINES[0]!.says)).notice).toBeNull();
+      expect(s.meko.dump(other)).not.toContain("Theo");
+      expect(s.meko.dump(s.packs.maya)).toContain("Theo");
+    }
+  });
+
+  it("stays closed when it is not clear which datapack it is", async () => {
+    const s = await stage();
+    const second = s.meko.addDatapack("meko_default_datapack", "Maya", ["Daniel"]);
+    await s.home.openSession(OPENINGS[0]!);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect((await s.home.hear("Maya", 1, LINES[0]!.says)).notice).toContain("not saved to your private Meko room");
+    expect(log).toHaveBeenCalledOnce();
+    log.mockRestore();
+    expect(s.meko.dump(second) + s.meko.dump(s.packs.maya)).not.toContain("Theo");
+  });
+});
+
+describe("after a restart", () => {
+  const again = (s: Stage): Stage => ({ ...s, home: new Household({ db: s.db, accounts: s.ports, script: LINES }) });
+
+  it("a declined learning stays declined and a shared card stays shared", async () => {
+    const first = await stage();
+    await play(first, 1);
+    await first.home.openSession(OPENINGS[1]!);
+    await first.home.decline("groceries_actual", "Maya");
+    await first.home.hear("Maya", 2, LINES[2]!.says);
+    await first.home.share("baby", "Maya", { text: "We are expecting a baby in September." });
+    const s = again(first);
+    await s.home.openSession(OPENINGS[1]!);
+    expect(s.home.cardsFor("Daniel").find((c) => c.id === "groceries_actual")!.status).toBe("declined");
+    await s.home.hear("Maya", 2, LINES[2]!.says);
+    expect(s.home.cardsFor("Maya").find((c) => c.id === "baby")!.status).toBe("shared");
+    expect(await s.home.share("baby", "Maya", { text: "We are expecting a baby in September." })).toEqual({ notice: null });
+  });
+
+  it("a session that stopped between its verdicts and its explanations gets them later", async () => {
+    const [good, first] = [await stage(), await stage()];
+    await play(good, 1);
+    await first.home.openSession(OPENINGS[0]!);
+    for (const line of LINES.filter((l) => l.session === 1)) await first.home.hear(line.person, 1, line.says);
+    for (const p of ["Maya", "Daniel"]) for (const c of first.home.cardsFor(p)) if (c.status === "proposed") await first.home.share(c.id, p, { text: c.text });
+    await engineReview(first.db, OPENINGS[0]!.date, 1);
+    const s = again(first);
+    expect((await s.home.trace(1, "trip", "Maya")).status).toBe("not_saved");
+    expect((await play(s, 2)).report.notice).toBeNull();
+    const hash = async (x: Stage) => (await x.db.query<{ content_hash: string }>("select content_hash from plan_version where session = 1"))[0];
+    expect(await hash(s)).toEqual(await hash(good));
+    expect((await s.home.trace(1, "trip", "Maya")).status).toBe("saved");
+  });
+});
+
+it("a declined card comes back when its owner says it again", async () => {
+  const s = await stage();
+  await s.home.openSession(OPENINGS[0]!);
+  await s.home.hear("Daniel", 1, LINES[1]!.says);
+  await s.home.decline("daniel_income", "Daniel");
+  const { cards } = await s.home.hear("Daniel", 1, LINES[1]!.says);
+  expect(cards[0]!.status).toBe("proposed");
+  await s.home.share("daniel_income", "Daniel", { text: cards[0]!.text });
+});
+
+it("declining during a share tells the truth about what happened", async () => {
+  const s = await stage();
+  await s.home.openSession(OPENINGS[0]!);
+  await s.home.hear("Daniel", 1, LINES[1]!.says);
+  const shared = s.home.share("daniel_income", "Daniel", { text: "Plan on $2,800 a month from me." });
+  await expect(s.home.decline("daniel_income", "Daniel")).rejects.toThrow("already has this sentence");
+  await shared;
+});
+
 describe("when Meko fails", () => {
+  /** Lets tests hold back or fail one kind of call. */
+  const through = (port: MekoPort, over: Partial<MekoPort>): MekoPort => ({ ...port, ...over });
+
+  it("the plan does not wait for a Meko that never answers", async () => {
+    const s = await stage();
+    await s.home.openSession(OPENINGS[0]!);
+    const never = () => new Promise<never>(() => {});
+    const home = new Household({ db: s.db, accounts: { Maya: through(s.ports.Maya, { datapacks: never }), Daniel: s.ports.Daniel } });
+    void home.save();
+    const report = await home.review(1, { save: false });
+    expect(report.advice.length).toBeGreaterThan(0);
+    expect(report.notice).toBe("The plan is complete, but not yet saved to Meko: the trace and the plan file.");
+  });
+
+  it("one unanswered call ends the attempt, and nothing is counted while Meko is down", async () => {
+    const s = await stage();
+    await play(s, 1);
+    const before = s.ports.Maya.usage();
+    let calls = 0;
+    const down = new Proxy(s.ports.Maya, { get: (port, key: keyof MekoPort) => (key === "usage" ? port.usage : (...args: unknown[]) => (calls++, (port[key] as (...a: unknown[]) => unknown)(...args))) });
+    const home = new Household({ db: s.db, accounts: { Maya: down, Daniel: s.ports.Daniel }, script: LINES });
+    s.meko.down = true;
+    await home.openSession(OPENINGS[1]!);
+    calls = 0;
+    for (let i = 0; i < 5; i++) await home.review(2);
+    expect(calls).toBe(5);
+    expect(s.ports.Maya.usage()).toEqual(before);
+  });
+
+  it("a lost turn costs one call, not five", async () => {
+    const s = await stage();
+    await s.home.openSession(OPENINGS[0]!);
+    let turns = 0;
+    const addTurn = async () => { turns++; throw new MekoError("unreachable", "conversation_add_message"); };
+    const home = new Household({ db: s.db, accounts: { Maya: through(s.ports.Maya, { addTurn }), Daniel: s.ports.Daniel } });
+    expect((await home.review(1)).notice).toContain("the trace and the plan file. Meko did not answer.");
+    expect(turns).toBe(1);
+  });
+
   it("the plan is the same, the screen says what is not saved, and a later review saves it", async () => {
     const [good, s] = [await stage(), await stage()];
     s.meko.down = true;
@@ -221,7 +372,7 @@ describe("when Meko fails", () => {
       expect(amounts(played.report)).toEqual(amounts(expected.report));
       expect(played.report.summary).toBe(expected.report.summary);
       expect(played.report.advice.every((a) => !a.traceSaved)).toBe(true);
-      expect(played.report.notice).toContain("its trace is not saved to Meko: Meko did not answer");
+      expect(played.report.notice).toBe("The plan is complete, but not yet saved to Meko: some shared facts, the trace and the plan file. Meko did not answer.");
       expect(played.notices.length).toBeGreaterThan(0);
     }
     expect(await s.home.trace(1, "trip", "Maya")).toMatchObject({ status: "not_saved", trace: null });
@@ -242,7 +393,7 @@ describe("when Meko fails", () => {
     const s = await stage({ ceiling: { turns: 2, memoryAdds: 10, searches: 0 } });
     const { report } = await play(s, 1);
     expect(report.advice).toHaveLength(6);
-    expect(report.notice).toContain("the Meko allowance is used up");
+    expect(report.notice).toContain("The Meko allowance is used up.");
     expect(s.ports.Maya.usage()).toMatchObject({ turns: { used: 2 }, memoryAdds: { used: 10 } });
   });
 });

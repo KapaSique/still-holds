@@ -23,7 +23,7 @@ export interface Hearing {
   date: string;
   text: string;
   /** What this person already shared, so that a new fact can replace an old one. */
-  shared: { id: string; wording: string }[];
+  shared: { id: string; kind: string; wording: string }[];
 }
 
 /** The two things a language model does here. It never calculates and never chooses advice. */
@@ -42,7 +42,7 @@ const KINDS = {
   flexible: "monthly spending on everything else; value in dollars",
   commitment: "money this person has already promised each month, reason kept private; value in dollars",
   child: "a child joining the family; startsOn is the expected date, no value",
-  one_off: "a cost due by a date; value in dollars, startsOn is the deadline",
+  one_off: "the first costs of a new baby, due by a date; value in dollars, label is baby, startsOn is the deadline",
   goal: "something to save for; value in dollars, label is house or trip",
 } as const;
 
@@ -74,8 +74,8 @@ A card says what the plan needs and nothing about why: leave out reasons, worrie
 If the person gives a number to plan on instead of the real one, the card uses the number to plan on.
 The text of a card is in the first person and states every value, month and label you fill in.
 Use only numbers from the message. Leave a field null when the message does not say it. Dates are YYYY-MM-DD.
-Set supersedes to the id of an earlier shared fact that this one replaces.
-A headline names the life event in a few words, only when the message is about one.
+Set supersedes to the id of an earlier shared fact of the same kind that this one replaces.
+A headline names the life event using only words from the card's text, only when the message is about one.
 "remember" holds what should stay private, as short sentences. The reply is one or two sentences and gives no financial advice.
 Kinds: ${Object.entries(KINDS).map(([kind, meaning]) => `${kind} (${meaning})`).join("; ")}.`;
 
@@ -83,7 +83,7 @@ const MODEL = "claude-opus-5-6";
 
 /** Claude writes only when a key was set on purpose; otherwise the app stays on its own templates. */
 export function writerFromEnv(env: NodeJS.ProcessEnv = process.env): Writer | null {
-  return env.ANTHROPIC_API_KEY ? claudeWriter(new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, timeout: 40_000, maxRetries: 1 })) : null;
+  return env.ANTHROPIC_API_KEY ? claudeWriter(new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, timeout: 20_000, maxRetries: 1 })) : null;
 }
 
 export function claudeWriter(client: Anthropic): Writer {

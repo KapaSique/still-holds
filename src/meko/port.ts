@@ -65,12 +65,13 @@ export interface MekoPort {
   usage(): Usage;
 }
 
-export type MekoErrorCode = "access_denied" | "not_found" | "limit_reached" | "unreachable" | "rejected";
+export type MekoErrorCode = "access_denied" | "not_found" | "limit_reached" | "busy" | "unreachable" | "rejected";
 
 const EXPLAIN: Record<MekoErrorCode, string> = {
   access_denied: "this account has no access to that datapack",
   not_found: "Meko has no such record",
   limit_reached: "the Meko allowance is used up",
+  busy: "Meko asked us to slow down",
   unreachable: "Meko did not answer",
   rejected: "Meko refused the request",
 };
