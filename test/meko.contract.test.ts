@@ -23,7 +23,7 @@ const WORLDS: [string, () => World][] = [
     return { maya: over(maya), daniel: over(daniel), waitMs: 0 };
   }],
 ];
-// Spends real allowance: 2 turns, 3 memories and 1 search on Maya's account. The records stay in Meko.
+// Spends real allowance: 4 turns, 3 memories and 1 search on Maya's account. The records stay in Meko.
 if (process.env.MEKO_LIVE === "1") {
   WORLDS.push(["live Meko Cloud", () => {
     const account = (name: string) => {
@@ -88,6 +88,14 @@ describe.each(WORLDS)("Meko contract: %s", (_, open) => {
     const { seed, ...kept } = turn;
     expect(await eventually(() => world.maya.readTrace(home, id), (t) => t !== null)).toEqual(kept);
     expect(await world.daniel.readTrace(home, id)).toEqual(kept);
+  }, 90_000);
+
+  it("the same seed in another conversation is another turn", async () => {
+    const other = await world.maya.startConversation(home.datapack, "Contract check", "still-holds-contract-second-plan");
+    const turn = { input: `A second plan ${word}.`, output: "Nothing changed.", seed: `twice-${word}`, reasoning: "Synthetic record for a contract check.", plan: ["Compare."] };
+    const [first, second] = [await world.maya.addTurn(home, turn), await world.maya.addTurn(other, turn)];
+    expect(second).not.toBe(first);
+    expect((await eventually(() => world.maya.readTrace(other, second), (t) => t !== null))?.input).toBe(turn.input);
   }, 90_000);
 
   it("an unknown turn has no trace", async () => {

@@ -143,7 +143,10 @@ export function connectCloud(options: CloudOptions): MekoPort {
     },
     addTurn: async (at, turn) => {
       meter.spend("turns", "conversation_add_message");
-      return required((await call("conversation_add_message", { ...place(at), ...turn })).message_id, "conversation_add_message");
+      // Meko makes the message id from the seed alone: without the conversation in it, a second plan
+      // in the same accounts gets the ids of the first, and its traces never appear
+      const seed = `${at.conversation}/${turn.seed}`;
+      return required((await call("conversation_add_message", { ...place(at), ...turn, seed })).message_id, "conversation_add_message");
     },
     remember: async (at, text) => {
       meter.spend("memoryAdds", "memory_add");

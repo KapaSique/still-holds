@@ -12,9 +12,18 @@ const ERROR_CODE = { access_denied: "datapack_access_denied", not_found: "not_fo
  */
 export function fakeCloud(account: MekoPort, name = "Someone Real"): typeof fetch {
   const who = { user_name: name, user_email: `${name}@example.com` };
+  const seeds = new Map<string, Promise<string>>();
   const tools: Record<string, (a: any) => Promise<unknown>> = {
     conversation_create: async (a) => ({ id: (await account.startConversation(a.datapack_id, a.title, a.session_id)).conversation }),
-    conversation_add_message: async (a) => ({ status: "accepted", message_id: await account.addTurn(at(a), a), conversation_id: a.conversation_id }),
+    conversation_add_message: async (a) => {
+      // seen live: the seed alone makes the id. Used again in another conversation of the datapack it returns
+      // the old id, still says "accepted", and the new conversation never gets the turn
+      const seed = `${a.datapack_id}/${a.seed}`;
+      const id = seeds.get(seed) ?? account.addTurn(at(a), a);
+      seeds.set(seed, id);
+      id.catch(() => seeds.delete(seed));
+      return { status: "accepted", message_id: await id, conversation_id: a.conversation_id };
+    },
     memory_add: async (a) => ({ results: [{ id: await account.remember(at(a), a.text), memory: a.text, event: "ADD", actor_id: null, role: "user" }] }),
     memory_promote: async (a) => (await account.promote(at(a), a.memory_ids), { inserted_ids: a.memory_ids, updated_ids: [], not_found_ids: [] }),
     memory_get_all: async (a) => {

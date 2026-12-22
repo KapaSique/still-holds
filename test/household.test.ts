@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Writer } from "../src/agents/claude.ts";
 import { Household, ShareError, type SessionReport } from "../src/household.ts";
+import { openDb } from "../src/engine/db.ts";
 import { review as engineReview } from "../src/engine/engine.ts";
 import { MekoError, type MekoPort } from "../src/meko/port.ts";
 import { LINES, OPENINGS } from "../src/story/private.ts";
@@ -291,6 +292,19 @@ describe("the private room", () => {
     log.mockRestore();
     expect(s.meko.dump(second) + s.meko.dump(s.packs.maya)).not.toContain("Theo");
   });
+});
+
+it("a second plan in the same two accounts has traces and files of its own", async () => {
+  const first = await stage({ wire: true });
+  await play(first, 1);
+  const second: Stage = { ...first, db: await openDb() };
+  second.home = new Household({ db: second.db, accounts: second.ports, script: LINES });
+  expect((await play(second, 1)).notices).toEqual([]);
+  for (const s of [first, second]) {
+    expect((await s.home.trace(1, "trip", "Daniel")).status).toBe("saved");
+    expect(await s.home.planFile(1, "Daniel")).toMatchObject({ status: "saved", matches: true });
+    await s.db.close();
+  }
 });
 
 describe("after a restart", () => {
