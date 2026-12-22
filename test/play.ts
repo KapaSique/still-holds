@@ -1,12 +1,11 @@
 import type { Writer } from "../src/agents/claude.ts";
 import { type Db, openDb } from "../src/engine/db.ts";
-import { decide } from "../src/engine/engine.ts";
 import { Household, type SessionReport } from "../src/household.ts";
 import { connectCloud } from "../src/meko/cloud.ts";
 import { FREE_ALLOWANCE, inMemory, type MekoPort, Meter, type Spent } from "../src/meko/port.ts";
 import { StubMeko } from "../src/meko/stub.ts";
-import { LINES, OPENINGS } from "../src/story/private.ts";
-import { DECLINED_REFINANCE } from "../src/story/sessions.ts";
+import { playSession } from "../src/story/play.ts";
+import { LINES } from "../src/story/private.ts";
 import { fakeCloud } from "./fake-cloud.ts";
 
 export interface Stage {
@@ -34,14 +33,7 @@ export async function stage(options: { ceiling?: Spent; writer?: Writer; wire?: 
   return { db, meko, packs, ports, home: new Household({ db, accounts: ports, writer: options.writer, script: LINES }) };
 }
 
-/** Plays one session the way two people would: open, talk in private, approve everything, review. */
-export async function play({ home, db }: Stage, session: number): Promise<{ report: SessionReport; notices: string[] }> {
-  const notices = [(await home.openSession(OPENINGS[session - 1]!)).notice];
-  for (const line of LINES.filter((l) => l.session === session)) notices.push((await home.hear(line.person, session, line.says)).notice);
-  for (const person of ["Maya", "Daniel"]) {
-    for (const card of home.cardsFor(person)) if (card.status === "proposed") notices.push((await home.share(card.id, person, { text: card.text })).notice);
-  }
-  const report = await home.review(session);
-  if (session === 1) await decide(db, DECLINED_REFINANCE);
-  return { report, notices: notices.filter((n) => n !== null) };
+/** Plays one session of the prepared story; see `playSession`. */
+export function play(on: Stage, session: number): Promise<{ report: SessionReport; notices: string[] }> {
+  return playSession(on, session, ["Maya", "Daniel"]);
 }

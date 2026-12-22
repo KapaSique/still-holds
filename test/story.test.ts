@@ -97,7 +97,7 @@ describe("why", () => {
       refusal: { reason: "We don't want a longer debt.", decided_by: "Maya and Daniel", session: 1 },
     });
     expect(card.causes).toEqual([expect.objectContaining({ wording: "My contract ends on 31 October.", shared_by: "Daniel", happened_on: "2027-10-05" })]);
-    expect(card.premises).toContainEqual({ role: "refusal", group: 1, metric: "steady_surplus", op: ">=", threshold: 0, before: 69, after: -1431 });
+    expect(card.premises).toContainEqual({ role: "refusal", group: 1, metric: "steady_surplus", op: ">=", threshold: 0, before: 69, after: -1431, held: true, holds: false });
   });
 
   it("every October verdict that names a value lists the facts behind it", async () => {

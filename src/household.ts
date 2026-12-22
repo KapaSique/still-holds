@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { PersonalAssistant, type Heard, type ScriptedLine } from "./agents/assistant.ts";
-import { type Known, type ShareCard, toCard, unsaid } from "./agents/cards.ts";
+import { type Known, revised, type ShareCard, toCard, unsaid } from "./agents/cards.ts";
 import type { Writer } from "./agents/claude.ts";
 import { type Agent, agentFor, type Note, planOf, reasoningOf, SUMMARY, writeNotes } from "./agents/specialists.ts";
-import { type MoneyBrief, toBrief } from "./agents/templates.ts";
+import { type MoneyBrief, noteFor, toBrief } from "./agents/templates.ts";
 import type { Db } from "./engine/db.ts";
-import { addFact, adviceEffect, applyEvent, metrics, review, why } from "./engine/engine.ts";
-import type { Fact, WhyCard } from "./engine/types.ts";
+import { addFact, adviceEffect, applyEvent, decide, type LiveFact, liveFacts, metrics, type Proof, proof, review, toOverlay, whatIf, why } from "./engine/engine.ts";
+import type { Fact, FamilyDecision, VerdictName, WhyCard } from "./engine/types.ts";
 import { type At, explainFailure, MekoError, type MekoPort, type Trace } from "./meko/port.ts";
 import type { Opening } from "./story/private.ts";
 
@@ -56,6 +56,53 @@ export interface TraceView {
   trace: Trace | null;
   message: string | null;
 }
+
+/** One check-in on the timeline: what was shared, and which version of the plan came out of it. */
+export interface TimelineRow {
+  session: number;
+  date: string;
+  title: string;
+  reviewed: boolean;
+  /** The hash of the plan file, once there is one; `previous` is the one it names. */
+  hash: string | null;
+  previous: string | null;
+  saved: boolean;
+  shared: { id: string; wording: string; shared_by: string; replaces: string | null }[];
+  verdicts: { kind: string; title: string; verdict: VerdictName; amount_before: number | null; amount_after: number | null; refused: boolean }[];
+}
+
+export interface PlanFile {
+  status: "saved" | "not_saved" | "unavailable";
+  body: string | null;
+  /** Whether the bytes Meko returned still have the hash this plan was filed under. */
+  matches: boolean | null;
+  message: string | null;
+}
+
+/** A temporary change to one shared fact. */
+export interface Change { id: string; value?: number; startsOn?: string; endsOn?: string }
+
+export interface WhatIfVerdict {
+  kind: string;
+  title: string;
+  verdict: VerdictName;
+  amount_before: number | null;
+  amount_after: number | null;
+  text: string;
+  /** Which of the changed facts did it. */
+  causes: string[];
+}
+
+export interface WhatIf {
+  now: Record<string, number | null>;
+  after: Record<string, number | null>;
+  verdicts: WhatIfVerdict[];
+  /** Advice that would change the month if the family followed it. */
+  offers: { kind: string; title: string }[];
+}
+
+/** Facts a person can imagine differently. Balances and rates come from statements. */
+const IMAGINABLE = new Set<Fact["kind"]>(["income", "benefit", "leave", "essential", "flexible", "commitment", "one_off"]);
 
 interface NoteRow {
   kind: string;
@@ -119,6 +166,23 @@ export class Household {
   cardsFor(person: string): ShareCard[] {
     this.#assistant(person);
     return [...this.#cards.values()].filter((c) => c.from === person || c.from === "learning");
+  }
+
+  /** What a card would record, and what its sentence would leave out, if it were shared like this. */
+  async check(cardId: string, by: string, approved: { text: string; value?: number }): Promise<Pick<ShareCard, "recorded" | "unsaid">> {
+    const card = this.#cardFor(cardId, by);
+    const known = card.fact.supersedes ? (await this.#knownFacts()).get(card.fact.supersedes) : undefined;
+    return revised(card, { ...approved, text: approved.text.trim() }, known);
+  }
+
+  /** What this person's own datapack keeps for them. */
+  async privateNotes(person: string): Promise<{ kept: string[]; notice: string | null }> {
+    try {
+      const kept = await this.#port(person).listMemories(await this.#room(person, PRIVATE));
+      return { kept: [...new Set(kept.map((m) => m.text))], notice: null };
+    } catch (error) {
+      return { kept: [], notice: `Your private room cannot be read now: ${explainFailure(error)}.` };
+    }
   }
 
   // --- the household -------------------------------------------------------------------------------
@@ -228,6 +292,97 @@ export class Household {
     } catch (error) {
       return { status: "unavailable", trace: null, message: `The trace cannot be read now: ${explainFailure(error)}.` };
     }
+  }
+
+  /** Everything behind one verdict: the card and the SQL that made it. Null when that session says nothing about it. */
+  async explain(session: number, kind: string): Promise<{ card: WhyCard; proof: Proof[] } | null> {
+    const card = await why(this.#db, kind, session);
+    return card && { card, proof: await proof(this.#db, card, session) };
+  }
+
+  /** The family's answer to one piece of advice. It counts from the next review on. */
+  decide(session: number, by: string, { kind, choice, reason }: Pick<FamilyDecision, "kind" | "choice" | "reason">): Promise<void> {
+    return this.#inTurn(async () => {
+      const [last] = await this.#db.query<{ session: number | null }>("select max(session) as session from review_session");
+      if (last?.session !== session) throw new ShareError("A later check-in already used this answer. Answer the newest plan instead.");
+      const [open] = await this.#db.query("select 1 from recommendation where kind = $1 and session = $2 and status <> 'closed'", [kind, session]);
+      if (!open) throw new ShareError("This advice is closed, so there is nothing to answer.");
+      await decide(this.#db, { kind, session, choice, reason, decidedBy: by });
+    });
+  }
+
+  decisions(session: number): Promise<{ kind: string; choice: string; reason: string; decided_by: string }[]> {
+    return this.#db.query("select kind, choice, reason, decided_by from family_decision where session = $1 order by kind", [session]);
+  }
+
+  /** Every check-in that was opened, oldest first. */
+  async timeline(): Promise<TimelineRow[]> {
+    const rows = await this.#db.query<Omit<TimelineRow, "previous">>(`
+      select e.session, e.happened_on as date, e.title, s.session is not null as reviewed, p.content_hash as hash, coalesce(p.saved, false) as saved,
+             (select coalesce(jsonb_agg(jsonb_build_object('id', f.id, 'wording', f.wording, 'shared_by', f.shared_by,
+                                                           'replaces', (select o.wording from fact o where o.id = f.supersedes)) order by f.shared_by, f.id), '[]')
+                from fact f where f.session = e.session and f.kind <> 'adult') as shared,
+             (select coalesce(jsonb_agg(jsonb_build_object('kind', r.kind, 'title', c.title, 'verdict', r.verdict,
+                                                           'amount_before', r.amount_before, 'amount_after', r.amount_after,
+                                                           'refused', exists (select 1 from family_decision d
+                                                                               where d.kind = r.kind and d.session = r.session and d.choice = 'declined')) order by r.position), '[]')
+                from review r join catalogue c on c.kind = r.kind where r.session = e.session) as verdicts
+        from event e left join review_session s on s.session = e.session left join plan_version p on p.session = e.session
+       where e.id = 'session-' || e.session order by e.session`);
+    return rows.map((row, i) => ({ ...row, previous: rows[i - 1]?.hash ?? null }));
+  }
+
+  /** The plan file as Meko keeps it, read through the reader's own account and checked against its hash. */
+  async planFile(session: number, reader: string): Promise<PlanFile> {
+    const [version] = await this.#db.query<{ content_hash: string; saved: boolean }>("select content_hash, saved from plan_version where session = $1", [session]);
+    if (!version?.saved) return { status: "not_saved", body: null, matches: null, message: "This version of the plan was not saved to Meko yet." };
+    try {
+      const { body } = await this.#port(reader).getArtifact(await this.#room(reader, HOUSEHOLD), version.content_hash);
+      return { status: "saved", body, matches: createHash("sha256").update(body).digest("hex") === version.content_hash, message: null };
+    } catch (error) {
+      return { status: "unavailable", body: null, matches: null, message: `The file cannot be read now: ${explainFailure(error)}.` };
+    }
+  }
+
+  /** The newest reviewed plan and the shared facts a person can imagine differently. */
+  async whatIfStart(): Promise<{ session: number; date: string; facts: LiveFact[] } & WhatIf> {
+    const { session, date } = await this.#lastReview();
+    const facts = (await liveFacts(this.#db, date, session)).filter((f) => IMAGINABLE.has(f.kind));
+    return { session, date, facts, ...await this.whatIf([], []) };
+  }
+
+  /** The same calculation on temporary facts, with some of the advice followed. Writes nothing. */
+  async whatIf(changes: Change[], follow: string[]): Promise<WhatIf> {
+    const { session, date } = await this.#lastReview();
+    const live = new Map((await liveFacts(this.#db, date, session)).map((f) => [f.id, f]));
+    const imagined = changes.map((change): Fact => {
+      const f = live.get(change.id);
+      if (!f || !IMAGINABLE.has(f.kind)) throw new RangeError(`"${change.id}" cannot be changed here`);
+      return {
+        id: `what-if:${f.id}`, supersedes: f.id, kind: f.kind, person: f.person ?? undefined, label: f.label ?? undefined,
+        value: change.value ?? f.value, startsOn: change.startsOn ?? f.starts_on ?? undefined, endsOn: change.endsOn ?? f.ends_on ?? undefined,
+        sharedBy: f.shared_by, wording: f.wording,
+      };
+    });
+    const overlay = toOverlay(imagined);
+    const titles = new Map((await this.#db.query<{ kind: string; title: string }>("select kind, title from catalogue")).map((c) => [c.kind, c.title]));
+    const found = imagined.length > 0 ? await whatIf(this.#db, date, session, imagined) : [];
+    const verdicts = found.map(({ cause_fact_ids, ...v }): WhatIfVerdict => {
+      const card: WhyCard = { ...v, title: titles.get(v.kind)!, as_of: date, premises: [], causes: [], facts: [], refusal: null };
+      return {
+        kind: v.kind, title: card.title, verdict: v.verdict, amount_before: v.amount_before, amount_after: v.amount_after,
+        text: noteFor(toBrief(card)), causes: cause_fact_ids.map((id) => id.replace(/^what-if:/, "")),
+      };
+    });
+    const standing: { kind: string; verdict: VerdictName }[] = imagined.length > 0 ? verdicts
+      : await this.#db.query("select kind, verdict from review where session = $1", [session]);
+    const offers = PATH.filter((kind) => standing.some((v) => v.kind === kind && !["done", "no_longer_holds", "needs_answer"].includes(v.verdict)));
+    const followed = follow.length > 0 ? await adviceEffect(this.#db, date, session, follow.filter((kind) => offers.includes(kind)), overlay) : [];
+    return {
+      now: await metrics(this.#db, date, session),
+      after: await metrics(this.#db, date, session, [...overlay, ...followed]),
+      verdicts, offers: offers.map((kind) => ({ kind, title: titles.get(kind)! })),
+    };
   }
 
   // --- saving to Meko ------------------------------------------------------------------------------
@@ -368,6 +523,12 @@ export class Household {
       "select session from event where session >= $1 and session > coalesce((select max(session) from review_session), 0) order by session limit 1", [session]);
     if (!open) throw new ShareError("The plan was reviewed before you shared this. Share it when the next check-in opens.");
     return open.session;
+  }
+
+  async #lastReview(): Promise<{ session: number; date: string }> {
+    const [last] = await this.#db.query<{ session: number; date: string }>("select session, as_of as date from review_session order by session desc limit 1");
+    if (!last) throw new ShareError("There is no plan yet. Finish the first check-in, then try changes here.");
+    return last;
   }
 
   async #event(session: number): Promise<EventRow> {

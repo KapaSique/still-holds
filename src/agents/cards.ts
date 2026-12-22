@@ -71,6 +71,17 @@ export function unsaid(fact: Fact, text: string, today: string, known?: Known): 
   return missing;
 }
 
+/** What a card would record if its person approved these words and this value instead. */
+export function revised(card: ShareCard, { text, value }: { text: string; value?: number }, known?: Known): Pick<ShareCard, "recorded" | "unsaid"> {
+  const fact = { ...card.fact, value: value ?? card.fact.value };
+  return {
+    recorded: card.recorded
+      .filter((line) => text === card.text || !line.startsWith("Headline: "))
+      .map((line) => (line.startsWith("Amount: ") ? `Amount: ${amount(fact)}` : line)),
+    unsaid: unsaid(fact, text, card.saidOn, known),
+  };
+}
+
 const SMALL_WORDS = new Set("a an and are at by due for from in is it its my of on our the to we will with".split(" "));
 const wordsOf = (text: string) => (text.toLowerCase().match(/[\p{L}\p{N}$%.,]+/gu) ?? []).map((w) => w.replace(/^[.,]+|[.,]+$/g, "")).filter(Boolean);
 

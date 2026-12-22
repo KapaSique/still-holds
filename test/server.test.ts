@@ -1,0 +1,289 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type Api, createApi, type World } from "../src/api.ts";
+import { ShareError } from "../src/household.ts";
+import { LINES } from "../src/story/private.ts";
+import { stage, type Stage } from "./play.ts";
+
+afterEach(() => vi.restoreAllMocks());
+
+async function serve(options: { mode?: World["mode"] } = {}) {
+  let on: Stage = await stage();
+  const world = (s: Stage): World => ({ db: s.db, home: s.home, mode: options.mode ?? "stand-in", hasWriter: false });
+  const api: Api = createApi(world(on), async () => world((on = await stage())));
+  const call = async (method: string, path: string, token?: string, body?: unknown) => {
+    const res = await api.request(`/api${path}`, {
+      method,
+      headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: res.status, body: (await res.json()) as any };
+  };
+  const enter = async (person: string) => (await call("POST", "/enter", undefined, { person })).body.token as string;
+  return { call, enter, stage: () => on, maya: await enter("Maya"), daniel: await enter("Daniel") };
+}
+
+const says = (person: string, session: number) => LINES.find((l) => l.person === person && l.session === session)!.says;
+
+/** One check-in through HTTP, the way two people would click through it. */
+async function checkIn(s: Awaited<ReturnType<typeof serve>>, session: number) {
+  await s.call("POST", `/sessions/${session}/open`, s.maya);
+  for (const [person, token] of [["Maya", s.maya], ["Daniel", s.daniel]] as const) {
+    if (LINES.some((l) => l.person === person && l.session === session)) await s.call("POST", "/room/say", token, { text: says(person, session) });
+    const { cards } = (await s.call("GET", "/room", token)).body;
+    for (const card of cards) if (card.status === "proposed") await s.call("POST", `/room/cards/${card.id}/share`, token, { text: card.text });
+  }
+  return (await s.call("POST", `/sessions/${session}/review`, s.maya)).body;
+}
+
+describe("who is asking", () => {
+  it("tells a visitor only what the door needs", async () => {
+    const { call } = await serve();
+    const { body } = await call("GET", "/status");
+    expect(body).toEqual({ disclaimer: "Synthetic data. Demonstration only. Not financial advice.", people: ["Maya", "Daniel"], mode: "stand-in", hasWriter: false, canRestart: true });
+  });
+
+  it("refuses everything else without a session, and strangers at the door", async () => {
+    const { call } = await serve();
+    for (const [method, path] of [["GET", "/home"], ["GET", "/room"], ["POST", "/room/say"], ["POST", "/sessions/1/review"], ["POST", "/save"], ["POST", "/story"]] as const) {
+      expect((await call(method, path, undefined, method === "POST" ? {} : undefined)).status, path).toBe(401);
+      expect((await call(method, path, "made-up", method === "POST" ? {} : undefined)).status, path).toBe(401);
+    }
+    expect((await call("POST", "/enter", undefined, { person: "Theo" })).status).toBe(400);
+  });
+
+  it("takes the person from the session, whatever the request claims", async () => {
+    const s = await serve();
+    await s.call("POST", "/sessions/1/open", s.maya);
+    await s.call("POST", "/room/say", s.maya, { text: says("Maya", 1) });
+    const asDaniel = await s.call("POST", "/room/say", s.daniel, { text: "hello", person: "Maya" });
+    expect(asDaniel.body.lines.map((l: any) => l.text).join()).not.toContain("Theo");
+    const room = await s.call("GET", "/room?person=Maya", s.daniel);
+    expect(room.body.person).toBe("Daniel");
+    expect(JSON.stringify(room.body)).not.toMatch(/Theo|spoken for/);
+    // and he cannot approve her card, nor learn that it exists
+    const hers = (await s.call("GET", "/room", s.maya)).body.cards[0].id;
+    const taken = await s.call("POST", `/room/cards/${hers}/share`, s.daniel, { text: "x" });
+    const none = await s.call("POST", "/room/cards/nothing/share", s.daniel, { text: "x" });
+    expect([taken.status, taken.body]).toEqual([none.status, none.body]);
+  });
+
+  it("forgets the session when the person leaves", async () => {
+    const s = await serve();
+    await s.call("POST", "/leave", s.maya);
+    expect((await s.call("GET", "/home", s.maya)).status).toBe(401);
+    expect((await s.call("GET", "/home", s.daniel)).status).toBe(200);
+  });
+});
+
+describe("three check-ins", () => {
+  it("runs the whole story over HTTP", async () => {
+    const s = await serve();
+    const first = await checkIn(s, 1);
+    expect(first.advice.map((a: any) => a.card.kind)).toContain("car_refi");
+    await s.call("POST", "/sessions/1/decide", s.maya, { kind: "car_refi", choice: "declined", reason: "We don't want a longer debt." });
+
+    const second = await checkIn(s, 2);
+    expect(second.title).toBe("A baby is due in September");
+    const trip = second.advice.find((a: any) => a.card.kind === "trip");
+    expect(trip.card.verdict).toBe("no_longer_holds");
+
+    const third = await checkIn(s, 3);
+    const refi = third.advice.find((a: any) => a.card.kind === "car_refi");
+    expect(refi.card.verdict).toBe("reopened");
+    expect(refi.text).toContain("Maya said no before: \"We don't want a longer debt.\"");
+
+    const { sessions } = (await s.call("GET", "/home", s.daniel)).body;
+    expect(sessions.map((x: any) => x.status)).toEqual(["reviewed", "reviewed", "reviewed"]);
+  });
+
+  it("opens check-ins in order and reviews only an open one", async () => {
+    const s = await serve();
+    expect((await s.call("GET", "/home", s.maya)).body.sessions.map((x: any) => x.status)).toEqual(["next", "later", "later"]);
+    expect((await s.call("POST", "/sessions/2/open", s.maya)).status).toBe(409);
+    expect((await s.call("POST", "/sessions/1/review", s.maya)).status).toBe(409);
+    expect((await s.call("GET", "/sessions/1/plan", s.maya)).status).toBe(409);
+    expect((await s.call("POST", "/sessions/9/open", s.maya)).status).toBe(404);
+    await s.call("POST", "/sessions/1/open", s.maya);
+    expect((await s.call("POST", "/sessions/1/open", s.daniel)).status).toBe(200);
+    // looking at the plan must not close the check-in
+    expect((await s.call("GET", "/sessions/1/plan", s.maya)).status).toBe(409);
+  });
+
+  it("shows the plan before Meko has it, and says so until it is saved", async () => {
+    const s = await serve();
+    await s.call("POST", "/sessions/1/open", s.maya);
+    s.stage().meko.down = true;
+    const plan = (await s.call("POST", "/sessions/1/review", s.maya)).body;
+    expect(plan.advice.length).toBeGreaterThan(0);
+    expect(plan.notice).toMatch(/not yet saved to Meko/);
+    expect((await s.call("POST", "/save", s.maya)).body.notice).toMatch(/Meko did not answer/);
+    s.stage().meko.down = false;
+    expect((await s.call("POST", "/save", s.maya)).body.notice).toBeNull();
+    expect((await s.call("GET", "/sessions/1/plan", s.maya)).body.notice).toBeNull();
+  });
+
+  it("lists each version of the plan with the hash of the one before", async () => {
+    const s = await serve();
+    await s.call("POST", "/story", s.maya, { through: 3 });
+    const { sessions } = (await s.call("GET", "/home", s.maya)).body;
+    expect(sessions[1].previous).toBe(sessions[0].hash);
+    expect(sessions[2].previous).toBe(sessions[1].hash);
+    expect(sessions[1].shared.map((f: any) => f.wording)).toContain("We are expecting a baby in September.");
+    const file = (await s.call("GET", "/sessions/2/file", s.daniel)).body;
+    expect(file).toMatchObject({ status: "saved", matches: true });
+    expect(JSON.parse(file.body).previous).toBe(sessions[0].hash);
+  });
+
+  it("takes a decision only while it still counts", async () => {
+    const s = await serve();
+    await s.call("POST", "/story", s.maya, { through: 2 });
+    const late = await s.call("POST", "/sessions/1/decide", s.maya, { kind: "car_refi", choice: "accepted", reason: "ok" });
+    expect(late.status).toBe(409);
+    const fallen = await s.call("POST", "/sessions/2/decide", s.maya, { kind: "trip", choice: "declined", reason: "no" });
+    expect(fallen.status).toBe(409);
+    const plan = (await s.call("GET", "/sessions/1/plan", s.maya)).body;
+    expect(plan.decisions).toEqual([{ kind: "car_refi", choice: "declined", reason: "We don't want a longer debt.", decided_by: "Maya and Daniel" }]);
+  });
+});
+
+describe("why", () => {
+  it("shows what the advice rests on, whether each reason still holds, and the SQL behind it", async () => {
+    const s = await serve();
+    await s.call("POST", "/story", s.maya, { through: 2 });
+    const why = (await s.call("GET", "/sessions/2/why/trip", s.daniel)).body;
+    const fallen = why.premises.filter((p: any) => p.held && !p.holds);
+    expect(fallen.map((p: any) => p.rule)).toEqual(["Nothing has to be saved by a deadline"]);
+    expect(why.trace.status).toBe("saved");
+    expect(why.trace.trace.reasoning).toContain("Take the summer trip");
+    // the text on the screen is the text that ran
+    for (const { sql, rows } of why.proof) expect(await s.stage().db.query(sql)).toEqual(rows);
+    const takenBack = why.proof.at(-1);
+    expect(takenBack.sql).toContain('"removed": true');
+    expect(takenBack.rows[0].reason).toBe(true);
+    expect((await s.call("GET", "/sessions/2/why/nonsense", s.daniel)).status).toBe(404);
+  });
+
+  it("has a sentence for every premise in the catalogue", async () => {
+    const s = await serve();
+    await s.call("POST", "/story", s.maya, { through: 3 });
+    for (const n of [1, 2, 3]) {
+      for (const { card } of (await s.call("GET", `/sessions/${n}/plan`, s.maya)).body.advice) {
+        for (const p of (await s.call("GET", `/sessions/${n}/why/${card.kind}`, s.maya)).body.premises) expect(p.rule, `${card.kind} ${p.metric}`).toMatch(/^[A-Z]/);
+      }
+    }
+  });
+});
+
+describe("the private room", () => {
+  it("offers the prepared line, keeps the talk, and answers each adult from their own room", async () => {
+    const s = await serve();
+    expect((await s.call("GET", "/room", s.maya)).body.suggestion).toBeNull();
+    await s.call("POST", "/sessions/1/open", s.maya);
+    expect((await s.call("GET", "/room", s.maya)).body.suggestion).toBe(says("Maya", 1));
+    const room = (await s.call("POST", "/room/say", s.maya, { text: says("Maya", 1) })).body;
+    expect(room.suggestion).toBeNull();
+    expect(room.lines.map((l: any) => l.from)).toEqual(["Maya", "assistant"]);
+    expect(room.kept.join()).toContain("Theo");
+    const question = { question: "What is the $200 a month for?" };
+    expect(JSON.stringify((await s.call("POST", "/room/ask", s.maya, question)).body.lines.at(-1))).toContain("Theo");
+    const his = (await s.call("POST", "/room/ask", s.daniel, question)).body;
+    expect(his.lines.at(-1)).toMatchObject({ from: "assistant", text: "You have not told me anything about that.", found: [] });
+  });
+
+  it("says what an edited sentence leaves out before anybody presses share", async () => {
+    const s = await serve();
+    await s.call("POST", "/sessions/1/open", s.maya);
+    await s.call("POST", "/room/say", s.daniel, { text: says("Daniel", 1) });
+    const check = (text: string, value?: number) => s.call("POST", "/room/cards/daniel_income/check", s.daniel, { text, value });
+    expect((await check("Plan on less from me.")).body.unsaid).toEqual(["$2,800"]);
+    const lower = (await check("Plan on $2,500 a month from me.", 2500)).body;
+    expect(lower).toEqual({ unsaid: [], recorded: ["Kind: income", "Amount: $2,500"] });
+    const refused = await s.call("POST", "/room/cards/daniel_income/share", s.daniel, { text: "Plan on less from me." });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toContain("$2,800");
+    const done = await s.call("POST", "/room/cards/daniel_income/share", s.daniel, { text: "Plan on $2,500 a month from me.", value: 2500 });
+    expect(done.body.cards.find((c: any) => c.id === "daniel_income")).toMatchObject({ status: "shared", text: "Plan on $2,500 a month from me." });
+    expect(done.body.notice).toBeNull();
+  });
+
+  it("keeps a declined card out of everything Maya can see", async () => {
+    const s = await serve();
+    await s.call("POST", "/sessions/1/open", s.maya);
+    await s.call("POST", "/room/say", s.daniel, { text: says("Daniel", 1) });
+    await s.call("POST", "/room/cards/house_goal/decline", s.daniel);
+    await s.call("POST", "/sessions/1/review", s.maya);
+    const seen = [];
+    for (const path of ["/home", "/room", "/sessions/1/plan", "/what-if"]) seen.push((await s.call("GET", path, s.maya)).body);
+    expect(JSON.stringify(seen)).not.toMatch(/40,000|40000|Norwell|3,300|3300/);
+  });
+});
+
+describe("what if", () => {
+  it("answers on temporary facts and writes nothing", async () => {
+    const s = await serve();
+    await s.call("POST", "/story", s.maya, { through: 2 });
+    const count = () => s.stage().db.query("select (select count(*) from fact) f, (select count(*) from review) r, (select count(*) from recommendation) c");
+    const before = await count();
+    const start = (await s.call("GET", "/what-if", s.maya)).body;
+    expect(start.session).toBe(2);
+    expect(start.facts.map((f: any) => f.id)).toContain("daniel_income");
+    expect(start.now.steady_surplus).toBe(69);
+
+    const { body } = await s.call("POST", "/what-if", s.maya, { changes: [{ id: "daniel_income", endsOn: "2027-10-31" }], follow: [] });
+    expect(body.after.steady_surplus).toBeLessThan(0);
+    const card = body.verdicts.find((v: any) => v.kind === "card_extra");
+    expect(card).toMatchObject({ verdict: "no_longer_holds", title: "Pay extra on the credit card", causes: ["daniel_income"] });
+    expect(await count()).toEqual(before);
+  });
+
+  it("follows advice on top of a changed fact", async () => {
+    const s = await serve();
+    await s.call("POST", "/story", s.maya, { through: 3 });
+    const ask = async (body: unknown) => (await s.call("POST", "/what-if", s.maya, body)).body.after.steady_surplus;
+    expect(await ask({ changes: [], follow: ["childcare_delay"] })).toBe(-281);
+    expect(await ask({ changes: [], follow: ["childcare_delay", "flex_cut", "car_refi"] })).toBe(274);
+    // half of $700, not half of the $900 the plan knows
+    expect(await ask({ changes: [{ id: "flexible", value: 700 }], follow: ["flex_cut"] })).toBe(-1431 + 900 - 350);
+  });
+
+  it("refuses what it cannot calculate", async () => {
+    const s = await serve();
+    expect((await s.call("GET", "/what-if", s.maya)).status).toBe(409);
+    await s.call("POST", "/story", s.maya, { through: 1 });
+    for (const changes of [[{ id: "nobody", value: 1 }], [{ id: "rent", value: -5 }], [{ id: "rent", value: "x" }], [{ id: "rent", endsOn: "soon" }], [{ id: "card_jan", value: 5 }]]) {
+      expect((await s.call("POST", "/what-if", s.maya, { changes, follow: [] })).status, JSON.stringify(changes)).toBe(400);
+    }
+  });
+});
+
+describe("the prepared story and failures", () => {
+  it("plays on from where the family is, only without real accounts", async () => {
+    const s = await serve();
+    await checkIn(s, 1);
+    expect((await s.call("POST", "/story", s.maya, { through: 2 })).body.sessions.map((x: any) => x.status)).toEqual(["reviewed", "reviewed", "next"]);
+    expect((await s.call("GET", "/room", s.maya)).body.lines.length).toBe(4);
+    const live = await serve({ mode: "cloud" });
+    expect((await live.call("POST", "/story", live.maya, { through: 3 })).status).toBe(409);
+    expect((await live.call("POST", "/restart", live.maya)).status).toBe(409);
+  });
+
+  it("starts over with an empty house and keeps people signed in", async () => {
+    const s = await serve();
+    await s.call("POST", "/story", s.maya, { through: 3 });
+    const { body } = await s.call("POST", "/restart", s.maya);
+    expect(body.sessions.map((x: any) => x.status)).toEqual(["next", "later", "later"]);
+    expect((await s.call("GET", "/room", s.daniel)).body).toMatchObject({ person: "Daniel", lines: [], cards: [], kept: [] });
+  });
+
+  it("does not put an unexpected error on the screen", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const s = await serve();
+    vi.spyOn(s.stage().home, "timeline").mockRejectedValue(new Error("relation fact at 10.0.0.1"));
+    const { status, body } = await s.call("GET", "/home", s.maya);
+    expect(status).toBe(500);
+    expect(body).toEqual({ error: "That did not work on our side. Try again." });
+    expect(log).toHaveBeenCalled();
+    vi.spyOn(s.stage().home, "timeline").mockRejectedValue(new ShareError("Written for people."));
+    expect((await s.call("GET", "/home", s.maya)).body).toEqual({ error: "Written for people." });
+  });
+});

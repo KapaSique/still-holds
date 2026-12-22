@@ -161,6 +161,10 @@ on conflict (kind, role, grp, ord) do update
 create or replace function floor10(numeric) returns numeric language sql immutable as
 $$ select greatest(0, floor($1 / 10) * 10) $$;
 
+-- Does a measured value satisfy a premise? NULL when the value is unknown.
+create or replace function meets(p_value numeric, p_op text, p_threshold numeric) returns boolean language sql immutable as
+$$ select case p_op when '>=' then p_value >= p_threshold when '<' then p_value < p_threshold else p_value = p_threshold end $$;
+
 -- The newest version of every fact known by p_session. p_overlay adds, replaces ("supersedes")
 -- or removes ("removed": true) facts without writing anything; "what if" and cause-finding use it.
 create or replace function live_facts(p_as_of date, p_session int, p_overlay jsonb default '[]')
@@ -331,7 +335,7 @@ language sql stable as $$
   with m as materialized (
     select * from metrics(p_as_of, p_session, p_overlay)
   ), checked as (
-    select p.*, case p.op when '>=' then m.value >= p.threshold when '<' then m.value < p.threshold else m.value = p.threshold end as ok
+    select p.*, meets(m.value, p.op, p.threshold) as ok
       from premise p left join m on m.metric = p.metric
   ), grouped as (
     select c.kind, c.role, c.grp,
@@ -543,15 +547,16 @@ begin
 end
 $$;
 
--- What following a piece of advice would change, as an overlay for metrics().
-create or replace function advice_effect(p_as_of date, p_session int, p_kinds text[]) returns jsonb
+-- What following a piece of advice would change, as an overlay for metrics(). It goes on top of p_overlay.
+drop function if exists advice_effect(date, int, text[]);
+create or replace function advice_effect(p_as_of date, p_session int, p_kinds text[], p_overlay jsonb default '[]') returns jsonb
 language sql stable as $$
   select coalesce(jsonb_agg(jsonb_build_object(
            'id', 'advice:' || f.id, 'supersedes', f.id, 'kind', f.kind, 'person', f.person, 'label', f.label,
            'starts_on', f.starts_on, 'ends_on', f.ends_on, 'value', e.amount)), '[]')
-    from live_facts(p_as_of, p_session) f
+    from live_facts(p_as_of, p_session, p_overlay) f
     join (select x.kind, case when x.kind = 'childcare_delay' then 0 else x.amount end as amount
-            from evaluate(p_as_of, p_session) x where x.kind = any (p_kinds)) e
+            from evaluate(p_as_of, p_session, p_overlay) x where x.kind = any (p_kinds)) e
       on (e.kind = 'childcare_delay' and f.kind = 'essential' and f.label = 'childcare')
       or (e.kind = 'flex_cut' and f.kind = 'flexible')
       or (e.kind = 'car_refi' and f.kind = 'debt_min' and f.label = 'car')
@@ -577,7 +582,8 @@ create or replace function why_card(p_kind text, p_session int) returns jsonb la
       'amount_before', r.amount_before, 'amount_after', r.amount_after,
       'metric', r.metric, 'value_before', r.value_before, 'value_after', r.value_after,
       'premises', (select jsonb_agg(jsonb_build_object('role', p.role, 'group', p.grp, 'metric', p.metric, 'op', p.op, 'threshold', p.threshold,
-                                                       'before', b.value, 'after', n.value) order by p.role, p.grp, p.ord)
+                                                       'before', b.value, 'after', n.value,
+                                                       'held', meets(b.value, p.op, p.threshold), 'holds', meets(n.value, p.op, p.threshold)) order by p.role, p.grp, p.ord)
                      from premise p left join now_m n on n.metric = p.metric left join prev_m b on b.metric = p.metric
                     where p.kind = r.kind),
       'causes', (select coalesce(jsonb_agg(fj.j order by u.ord), '[]')

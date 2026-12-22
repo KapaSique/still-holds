@@ -74,6 +74,9 @@ export interface WhyCard extends Omit<Verdict, "cause_fact_ids"> {
     threshold: number;
     before: number | null;
     after: number | null;
+    /** Whether the premise was true at the last review and is true now; null when nobody knows. */
+    held: boolean | null;
+    holds: boolean | null;
   }[];
   causes: SharedFact[];
   /** Every fact behind the measured value. */

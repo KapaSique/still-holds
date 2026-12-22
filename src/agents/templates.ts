@@ -46,6 +46,33 @@ const MEASURE: Record<string, (n: number) => string> = {
   trip_ahead: flag("the trip is still ahead", "the trip date has passed"),
 };
 
+/** Each premise of the catalogue as a statement that is either true or not. */
+const RULE: Record<string, string> = {
+  "steady_surplus >= 0": "Later months do not run short",
+  "steady_surplus < 0": "Later months run short",
+  "card_apr >= 10": "The card charges 10% a year or more",
+  "card_balance < 1": "The card is paid off",
+  "dated_left >= 1": "Something still has to be saved by a deadline",
+  "dated_left < 1": "Nothing is left to save by a deadline",
+  "dated_goal = 1": "There is a cost with a deadline",
+  "dependents = 0": "There are no children to plan for",
+  "dependents >= 1": "There is a child to plan for",
+  "earners >= 2": "Two people bring in money",
+  "earners = 1": "One person brings in money",
+  "buffer_months >= 3": "The buffer covers 3 months",
+  "buffer_months >= 6": "The buffer covers 6 months",
+  "dated_need_monthly = 0": "Nothing has to be saved by a deadline",
+  "house_left < 1": "The house fund is full",
+  "trip_ahead = 1": "The trip is still ahead",
+  "childcare_planned = 1": "Childcare is planned",
+  "adult_at_home = 0": "No parent is at home",
+  "adult_at_home >= 1": "A parent is at home",
+  "car_saving >= 1": "Refinancing frees money each month",
+};
+
+export const ruleFor = ({ metric, op, threshold }: { metric: string; op: string; threshold: number }): string =>
+  RULE[`${metric} ${op} ${threshold}`] ?? `${metric} ${op} ${threshold}`;
+
 const AMOUNT: Record<string, (n: number) => string> = {
   flex_cap: (n) => `up to ${usd(n)} a month`,
   flex_cut: (n) => `down to ${usd(n)} a month`,
@@ -53,11 +80,11 @@ const AMOUNT: Record<string, (n: number) => string> = {
   childcare_delay: (n) => `frees ${usd(n)} a month`,
 };
 
-const amount = (kind: string, n: number | null) => {
+export const amount = (kind: string, n: number | null) => {
   if (n === null) return null;
   return n === 0 ? "$0 a month until there is money for it" : (AMOUNT[kind] ?? ((x: number) => `${usd(x)} a month`))(n);
 };
-const measure = (metric: string | null, n: number | null) => (metric === null || n === null ? null : (MEASURE[metric]?.(n) ?? null));
+export const measure = (metric: string | null, n: number | null) => (metric === null || n === null ? null : (MEASURE[metric]?.(n) ?? null));
 
 const SOURCE: Record<string, string> = { statement: "The statements say", learning: "Your spending shows" };
 

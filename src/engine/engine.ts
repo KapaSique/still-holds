@@ -50,9 +50,10 @@ export async function decide(db: Db, d: FamilyDecision): Promise<void> {
   })]);
 }
 
-/** What following these pieces of advice would change, ready to pass to `metrics`. */
-export async function adviceEffect(db: Db, asOf: string, session: number, kinds: string[]): Promise<Overlay> {
-  const [row] = await db.query<{ effect: Overlay }>("select advice_effect($1::date, $2::int, $3::text[]) as effect", [asOf, session, kinds]);
+/** What following these pieces of advice would change, ready to pass to `metrics` together with `overlay`. */
+export async function adviceEffect(db: Db, asOf: string, session: number, kinds: string[], overlay: Overlay = []): Promise<Overlay> {
+  const [row] = await db.query<{ effect: Overlay }>("select advice_effect($1::date, $2::int, $3::text[], $4::jsonb) as effect",
+    [asOf, session, kinds, JSON.stringify(overlay)]);
   return row!.effect;
 }
 
@@ -60,4 +61,55 @@ export async function adviceEffect(db: Db, asOf: string, session: number, kinds:
 export async function why(db: Db, kind: string, session: number): Promise<WhyCard | null> {
   const [row] = await db.query<{ card: WhyCard | null }>("select why_card($1::text, $2::int) as card", [kind, session]);
   return row!.card;
+}
+
+/** One step of a verdict: the statement, exactly as it ran, and what it returned. */
+export interface Proof { step: string; sql: string; rows: Record<string, unknown>[] }
+
+const quoted = (text: string) => `'${text.replaceAll("'", "''")}'`;
+
+/**
+ * The SQL behind one verdict, run again on the stored facts. The values are written into the text, so
+ * a reader can paste any of it into psql; every one of them comes from the database, not from a request.
+ */
+export async function proof(db: Db, { kind, as_of, causes, premises, metric }: WhyCard, session: number): Promise<Proof[]> {
+  const [before] = await db.query<{ session: number; as_of: string }>("select session, as_of from review_session where session < $1 order by session desc limit 1", [session]);
+  const measured = [...new Set([...premises.map((p) => p.metric), ...(metric ? [metric] : [])])].map(quoted).join(", ");
+  const steps = [
+    { step: "What this advice rests on", sql: `select role, grp, metric, op, threshold\n  from premise\n where kind = ${quoted(kind)}\n order by role, grp, ord` },
+    {
+      step: before ? "The same measures, last review and now" : "The measures behind it",
+      sql: before
+        ? `select metric, b.value as before, n.value as now\n  from metrics(${quoted(as_of)}, ${session}) n\n  left join metrics(${quoted(before.as_of)}, ${before.session}) b using (metric)\n where metric in (${measured})\n order by metric`
+        : `select metric, value as now\n  from metrics(${quoted(as_of)}, ${session})\n where metric in (${measured})\n order by metric`,
+    },
+    { step: "The verdict on record", sql: `select verdict, amount_before, amount_after, metric, value_before, value_after, cause_fact_ids\n  from review\n where session = ${session} and kind = ${quoted(kind)}` },
+  ];
+  const [cause] = causes;
+  if (cause) {
+    const without = JSON.stringify([{ id: cause.id, removed: true }]).replaceAll('":', '": ').replaceAll(",", ", ");
+    steps.push({ step: `The same question without "${cause.wording}"`, sql: `select reason, done, refusal, amount\n  from evaluate(${quoted(as_of)}, ${session}, ${quoted(without)})\n where kind = ${quoted(kind)}` });
+  }
+  const run: Proof[] = [];
+  for (const step of steps) run.push({ ...step, rows: await db.query(step.sql) });
+  return run;
+}
+
+/** A fact as the plan uses it on that day. The value is null once it went stale. */
+export interface LiveFact {
+  id: string;
+  kind: Fact["kind"];
+  person: string | null;
+  label: string | null;
+  value: number | null;
+  starts_on: string | null;
+  ends_on: string | null;
+  wording: string;
+  shared_by: string;
+}
+
+export function liveFacts(db: Db, asOf: string, session: number): Promise<LiveFact[]> {
+  return db.query<LiveFact>(
+    `select l.id, l.kind, l.person, l.label, l.value, l.starts_on, l.ends_on, f.wording, f.shared_by
+       from live_facts($1::date, $2::int) l join fact f on f.id = l.id order by l.id`, [asOf, session]);
 }
