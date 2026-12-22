@@ -159,7 +159,7 @@ function Path({ plan }: { plan: PlanView }) {
 
 // --- a check-in that is not a plan yet ---------------------------------------------------------------
 
-function useSteps({ reviewed, refresh, tell }: Shared) {
+function useSteps({ reviewed, refresh }: Shared) {
   const [error, setError] = useState<string | null>(null);
   const trying = (step: () => Promise<unknown>) => async () => {
     setError(null);
@@ -167,7 +167,7 @@ function useSteps({ reviewed, refresh, tell }: Shared) {
   };
   return {
     error,
-    open: (n: number) => trying(async () => { tell((await post<{ notice: string | null }>(`/sessions/${n}/open`)).notice); await refresh(); }),
+    open: (n: number) => trying(async () => { await post(`/sessions/${n}/open`); await refresh(); }),
     review: (n: number) => trying(async () => { await post(`/sessions/${n}/review`); await reviewed(n); }),
     play: (n: number) => trying(async () => { await post("/story", { through: n }); await reviewed(n); }),
   };

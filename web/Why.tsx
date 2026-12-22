@@ -21,8 +21,8 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
   return <VStack as="section" gap={2}><Label level={3}>{title}</Label>{children}</VStack>;
 }
 
-export function Why({ session, advice, onClose }: { session: number; advice: PlanView["advice"][number]; onClose: () => void }) {
-  const why = useLoad<WhyView>(`/sessions/${session}/why/${advice.card.kind}`);
+export function Why({ session, advice, isSaving, onClose }: { session: number; advice: PlanView["advice"][number]; isSaving: boolean; onClose: () => void }) {
+  const why = useLoad<WhyView>(`/sessions/${session}/why/${advice.card.kind}`, isSaving);
   const { card } = advice;
   return (
     <VStack gap={5} paddingBlockEnd={6}>
@@ -80,7 +80,7 @@ export function Why({ session, advice, onClose }: { session: number; advice: Pla
           </VStack>
         </Collapsible>
         <Collapsible defaultIsOpen={false} trigger={<Text weight="semibold">The specialist's record in Meko</Text>}>
-          <Trace {...why.data.trace} />
+          <Trace {...why.data.trace} isSaving={isSaving} />
         </Collapsible>
       </>}
     </VStack>
@@ -99,7 +99,8 @@ function asTable(rows: Record<string, unknown>[]): string {
   return [head, widths.map((w) => "-".repeat(w)).join("-+-"), ...body].join("\n");
 }
 
-function Trace({ status, trace, message }: WhyView["trace"]) {
+function Trace({ status, trace, message, isSaving }: WhyView["trace"] & { isSaving: boolean }) {
+  if (status === "not_saved" && isSaving) return <VStack paddingBlockStart={3}><Text as="p">This record is being saved to Meko now.</Text></VStack>;
   if (!trace) return <VStack paddingBlockStart={3}><Text as="p">{message ?? (status === "still_writing" ? "Meko is still writing this record. Open it again in a minute." : "Meko has no record of this yet.")}</Text></VStack>;
   return (
     <VStack gap={4} paddingBlockStart={3}>

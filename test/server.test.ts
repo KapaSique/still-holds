@@ -5,14 +5,14 @@ import type { Fact } from "../src/engine/types.ts";
 import { ShareError } from "../src/household.ts";
 import { LINES } from "../src/story/private.ts";
 import { SESSIONS } from "../src/story/sessions.ts";
-import { stage, type Stage } from "./play.ts";
+import { type Around, inHousehold, stage, type Stage } from "./play.ts";
 
 afterEach(() => vi.restoreAllMocks());
 
-async function serve(options: { mode?: World["mode"] } = {}) {
-  let on: Stage = await stage();
+async function serve(options: { mode?: World["mode"]; wire?: boolean; around?: Around } = {}) {
+  let on: Stage = await stage(options);
   const world = (s: Stage): World => ({ db: s.db, home: s.home, mode: options.mode ?? "stand-in", hasWriter: false });
-  const api: Api = createApi(world(on), async () => world((on = await stage())));
+  const api: Api = createApi(world(on), async () => world((on = await stage(options))));
   const call = async (method: string, path: string, token?: string, body?: unknown) => {
     const res = await api.request(`/api${path}`, {
       method,
@@ -140,7 +140,7 @@ describe("three check-ins", () => {
     s.stage().meko.down = true;
     const plan = (await s.call("POST", "/sessions/1/review", s.maya)).body;
     expect(plan.advice.length).toBeGreaterThan(0);
-    expect(plan.notice).toMatch(/not yet saved to Meko/);
+    expect(plan.notice).toMatch(/^Not saved to Meko yet/);
     expect((await s.call("POST", "/save", s.maya)).body.notice).toMatch(/Meko did not answer/);
     s.stage().meko.down = false;
     expect((await s.call("POST", "/save", s.maya)).body.notice).toBeNull();
@@ -168,6 +168,108 @@ describe("three check-ins", () => {
     expect(fallen.status).toBe(409);
     const plan = (await s.call("GET", "/sessions/1/plan", s.maya)).body;
     expect(plan.decisions).toEqual([{ kind: "car_refi", choice: "declined", reason: "We don't want a longer debt.", decided_by: "Maya and Daniel" }]);
+  });
+});
+
+describe("while Meko is slow", () => {
+  const FACTS = SESSIONS.flatMap((x) => x.facts);
+  const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+  /** Every sentence once, every fact linked, every review traced and filed, and the measured spending. */
+  async function expectAllSavedOnce({ db, ports, packs }: Stage) {
+    const at = await ports.Daniel.startConversation(packs.household, "check", "check");
+    const shared = (await ports.Daniel.listShared(at)).map((m) => m.text);
+    expect(shared.toSorted()).toEqual([...new Set(FACTS.map((f) => f.wording))].toSorted());
+    expect(await db.query("select id from fact where meko_memory_id is null")).toEqual([]);
+    expect(await db.query("select session from advice_note where message_id is null")).toEqual([]);
+    expect(await db.query("select session from plan_version where saved order by session")).toHaveLength(3);
+    const used = (person: "Maya" | "Daniel") => Object.values(ports[person].usage()).map((u) => u.used);
+    expect({ Maya: used("Maya"), Daniel: used("Daniel") }).toEqual({ Maya: [17, 35, 0], Daniel: [2, 7, 0] });
+  }
+
+  it("each check-in opens, takes sentences and gives its plan at once, and nothing is called saved early", async () => {
+    let held: (() => void)[] | null = null;
+    const s = await serve({
+      around: async (call, run) => {
+        if (held && inHousehold(call)) await new Promise<void>((go) => held!.push(go));
+        return run();
+      },
+    });
+    const home = async (token: string) => (await s.call("GET", "/home", token)).body;
+    for (const n of [1, 2, 3]) {
+      held = [];
+      const opened = await s.call("POST", `/sessions/${n}/open`, s.maya);
+      expect(opened.body).toMatchObject({ saving: true, unsaved: expect.stringContaining("some shared facts") });
+      const plan = await checkIn(s, n);
+      expect(plan.advice.length).toBeGreaterThan(0);
+      expect(plan.advice.some((a: any) => a.traceSaved)).toBe(false);
+      // both adults are told the same, whoever pressed the button
+      for (const token of [s.maya, s.daniel]) {
+        const { saving, unsaved, sessions } = await home(token);
+        expect({ saving, unsaved, saved: sessions[n - 1].saved }).toEqual({ saving: true, unsaved: expect.stringContaining("the plan file"), saved: false });
+      }
+      expect((await s.call("GET", `/sessions/${n}/why/${plan.advice[0].card.kind}`, s.daniel)).body.trace.status).toBe("not_saved");
+      expect((await s.call("GET", `/sessions/${n}/file`, s.daniel)).body.status).toBe("not_saved");
+
+      const release = held;
+      held = null;
+      for (const go of release) go();
+      expect((await s.call("POST", "/save", s.daniel)).body.notice).toBeNull();
+      const { saving, unsaved, sessions } = await home(s.daniel);
+      expect({ saving, unsaved, saved: sessions[n - 1].saved }).toEqual({ saving: false, unsaved: null, saved: true });
+      expect((await s.call("GET", `/sessions/${n}/why/${plan.advice[0].card.kind}`, s.daniel)).body.trace.status).toBe("saved");
+    }
+    await expectAllSavedOnce(s.stage());
+  });
+
+  it.each([0, 1, 2])("going on before the last step is saved loses nothing, repeats nothing and costs the same (%i)", async (seed) => {
+    const log: string[] = [];
+    let calls = seed;
+    const s = await serve({
+      wire: true,
+      around: async (call, run) => {
+        await pause((calls++ * 7) % (5 + seed * 4)); // answers come back out of order
+        const answer = await run();
+        if (inHousehold(call)) log.push(call.method === "remember" ? call.args[1] : call.method === "addTurn" ? call.args[1].seed : call.method);
+        return answer;
+      },
+    });
+    // nobody ever waits, and two windows press the same buttons
+    for (const n of [1, 2, 3]) {
+      await Promise.all([s.call("POST", `/sessions/${n}/open`, s.maya), s.call("POST", `/sessions/${n}/open`, s.daniel)]);
+      await checkIn(s, n);
+      await s.call("POST", `/sessions/${n}/review`, s.daniel);
+    }
+    expect((await s.call("POST", "/save", s.maya)).body.notice).toBeNull();
+    await expectAllSavedOnce(s.stage());
+    // Meko has every sentence of a check-in before the reviews that quote it
+    for (const n of [1, 2, 3]) {
+      const facts = SESSIONS[n - 1]!.facts.map((f) => log.indexOf(f.wording));
+      expect(Math.min(...facts)).toBeGreaterThanOrEqual(0);
+      expect(Math.max(...facts)).toBeLessThan(log.findIndex((x) => x.startsWith(`review-${n}-`)));
+    }
+  });
+
+  it("when Meko fails halfway, both adults read why, and trying again writes the rest once", async () => {
+    let written = 0;
+    const s = await serve({
+      around: async (call, run) => {
+        if (call.method === "remember" && inHousehold(call) && ++written === 8) s.stage().meko.down = true;
+        return run();
+      },
+    });
+    await s.call("POST", "/sessions/1/open", s.maya);
+    let home: any;
+    do home = (await s.call("GET", "/home", s.daniel)).body; while (home.saving);
+    expect(home.unsaved).toBe("Not saved to Meko yet: some shared facts. Meko did not answer.");
+    s.stage().meko.down = false;
+    // the family simply goes on; nobody has to press "Try saving again"
+    for (const n of [1, 2, 3]) await checkIn(s, n);
+    expect((await s.call("POST", "/save", s.maya)).body.notice).toBeNull();
+    const { ports, packs, db } = s.stage();
+    const at = await ports.Daniel.startConversation(packs.household, "check", "check");
+    const shared = (await ports.Daniel.listShared(at)).map((m) => m.text);
+    expect(new Set(shared).size).toBe(shared.length);
+    expect(await db.query("select id from fact where meko_memory_id is null")).toEqual([]);
   });
 });
 

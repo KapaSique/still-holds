@@ -16,6 +16,8 @@ const mode = modeFrom(process.env, offline);
 const open = () => openWorld(process.env, mode, { offline });
 const world = await open();
 const api = createApi(world, open);
+// a plan on disk may have been stopped in the middle of a save
+world.home.saveLater();
 
 const site = new Hono();
 site.use(secureHeaders({

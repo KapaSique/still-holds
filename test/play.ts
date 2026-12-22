@@ -16,8 +16,11 @@ export interface Stage {
   ports: { Maya: MekoPort; Daniel: MekoPort };
 }
 
+/** Stands between the app and Meko: may delay a call, drop it, or lose its answer. */
+export type Around = (call: { who: string; method: string; args: any[]; packs: Stage["packs"] }, run: () => Promise<unknown>) => Promise<unknown>;
+
 /** `wire` sends every call through the cloud adapter and Meko's own message format. */
-export async function stage(options: { ceiling?: Spent; writer?: Writer; wire?: boolean } = {}): Promise<Stage> {
+export async function stage(options: { ceiling?: Spent; writer?: Writer; wire?: boolean; around?: Around } = {}): Promise<Stage> {
   const db = await openDb();
   const meko = new StubMeko();
   const packs = {
@@ -27,7 +30,12 @@ export async function stage(options: { ceiling?: Spent; writer?: Writer; wire?: 
   };
   const account = (name: string): MekoPort => {
     const direct = meko.account(name, options.ceiling);
-    return options.wire ? connectCloud({ key: "test", meter: new Meter(inMemory(), FREE_ALLOWANCE), fetch: fakeCloud(direct) }) : direct;
+    const port = options.wire ? connectCloud({ key: "test", meter: new Meter(inMemory(), FREE_ALLOWANCE), fetch: fakeCloud(direct) }) : direct;
+    const { around } = options;
+    return around ? new Proxy(port, {
+      get: (on, method: keyof MekoPort) => (method === "usage" ? on.usage
+        : (...args: unknown[]) => around({ who: name, method, args, packs }, () => (on[method] as (...a: unknown[]) => Promise<unknown>)(...args))),
+    }) : port;
   };
   const ports = { Maya: account("Maya"), Daniel: account("Daniel") };
   return { db, meko, packs, ports, home: new Household({ db, accounts: ports, writer: options.writer, script: LINES }) };
@@ -37,6 +45,9 @@ export async function stage(options: { ceiling?: Spent; writer?: Writer; wire?: 
 export function play(on: Stage, session: number): Promise<{ report: SessionReport; notices: string[] }> {
   return playSession(on, session, ["Maya", "Daniel"]);
 }
+
+/** Whether a call reads or writes the joint datapack. */
+export const inHousehold: (call: Parameters<Around>[0]) => boolean = ({ args: [at], packs }) => at === packs.household || at?.datapack === packs.household;
 
 /** What a datapack says, for leak checks: lower case, "3,300" as "3300", and no random ids, which now and then contain "3300". */
 export const wordsIn = (dump: string): string => dump.replace(/\b(?:[0-9a-f]{32,}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b/g, "").toLowerCase().replaceAll(",", "");

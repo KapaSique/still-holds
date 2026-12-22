@@ -116,7 +116,7 @@ flowchart LR
 
 **How the context gets better together.** Each approved sentence can replace an earlier one, and the old one is kept. A private message never changes the plan, an approved one can overturn advice from two check-ins ago, and the family's own "no" is remembered with its reason.
 
-**If Meko is down**, the plan still comes out, because the verdicts need only the database. The screen says what is not saved yet, and the next save sends it once.
+**The shared plan does not wait for Meko.** Opening a check-in, sharing a sentence and building the plan are done once the app's own database has them; saving to Meko follows by itself. Both adults see "Saving to Meko" until it is finished, and a plan is called filed only after its file is there. If Meko is down, the plan still comes out, and the screen says what is not saved and why. The next save, or the next start of the server, writes only what is missing.
 
 ### Where Postgres is
 
@@ -166,12 +166,22 @@ This checks that the app follows its rules. It does not show that the rules suit
 | Private words in `household`? | 0 of 11, in the memories, the 15 traces and the 3 files |
 | After a restart? | Everything was there, and nothing was written twice |
 | How long does saving take? | One approved sentence: usually 3 seconds, at worst 13. A finished review: 3 to 6 seconds in the background. Its traces can be read 4 to 7 seconds later |
-| What is slow? | Opening the first check-in. It saves 17 facts before the screen moves on: 34 seconds for the first 16 |
+| What was slow? | Opening the first check-in took 34 seconds, because the screen waited until 16 facts were saved. It no longer waits, see below |
 
 **It found two mistakes that our stand-in had hidden.** Both are fixed, and the stand-in and the tests now behave like the real service.
 
 - Both adults opened the joint conversation under one session id. On Meko it belongs to the account that opened it, so Daniel's facts were refused. The run stopped at the first check-in and went on after the fix, without writing anything twice.
 - Two of the 15 traces came back without the step we read the `plan` from. Meko also keeps the plan at the top of the trace, and the app now reads it there. The question is missing in those two, so the panel leaves it out.
+
+**The wait is gone, but only the stand-in has shown it so far.** We slowed every stand-in call down to one second and ran the same story on the code before and after the change:
+
+| | Before | After |
+|---|---|---|
+| Open the January, April, October check-in | 19.1, 5.0, 5.0 seconds | under 0.03 seconds each |
+| Share a sentence | 6.0 seconds | 1.0 second, one read of the private room |
+| Spending for the whole story | 17 and 35, 2 and 7 | the same |
+
+Tests also let people act before the last step is saved, make Meko fail halfway, and stop the server in the middle of a save. Every sentence still ends up in `household` once. We have not repeated the run on real Meko, so there is no new time from it, and we do not know whether Meko slows down when an adult talks to their assistant during a save.
 
 Meko also writes notes of its own from every turn. Those in `household` hold nothing private. Those in the private rooms can carry a wrong year: the story happens in 2027, and one note says 2026. The plan never uses these notes.
 
@@ -216,7 +226,7 @@ scripts/      npm run measure, npm run accounts
 
 | Command | What it does |
 |---|---|
-| `npm test` | All tests, about 20 seconds, no network |
+| `npm test` | All tests, about 30 seconds, no network |
 | `npm run typecheck` | TypeScript without emitting |
 | `npm run measure` | The table above |
 | `npm run dev` and `npm run dev:web` | Server with restarts on the stand-in, and Vite on port 4311 |

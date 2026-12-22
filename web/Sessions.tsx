@@ -68,14 +68,14 @@ export function Sessions({ home }: Shared) {
           ))}
         </TableBody>
       </Table>
-      {reviewed.toReversed().map((s) => <Version key={s.session} session={s} />)}
+      {reviewed.toReversed().map((s) => <Version key={s.session} session={s} isSaving={home.saving} />)}
     </VStack>
   );
 }
 
 const short = (hash: string) => hash.slice(0, 12);
 
-function Version({ session: s }: { session: SessionView }) {
+function Version({ session: s, isSaving }: { session: SessionView; isSaving: boolean }) {
   const [file, setFile] = useState<PlanFile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const read = async () => {
@@ -88,7 +88,7 @@ function Version({ session: s }: { session: SessionView }) {
       <Divider />
       <VStack gap={0.5}>
         <Heading level={2}>{s.title}</Heading>
-        <Text as="p">Version {s.session}, {longDate(s.date)}. {s.saved ? "Filed in Meko." : "Not filed in Meko yet."}</Text>
+        <Text as="p">Version {s.session}, {longDate(s.date)}. {s.saved ? "Filed in Meko." : isSaving ? "Being filed in Meko now." : "Not filed in Meko yet."}</Text>
         {s.hash && <Text as="p">Its hash is <Text type="code">{short(s.hash)}</Text>{s.previous && <>, and it amends version {s.session - 1}, <Text type="code">{short(s.previous)}</Text></>}.</Text>}
       </VStack>
       <Collapsible defaultIsOpen={false} trigger={<Text weight="semibold">{s.shared.length} facts it added, {people.length} from the two of you</Text>}>
@@ -98,7 +98,7 @@ function Version({ session: s }: { session: SessionView }) {
           ))}
         </VStack>
       </Collapsible>
-      {!file && <HStack><Button label="Read the file back from Meko" size="sm" clickAction={read} /></HStack>}
+      {s.saved && !file && <HStack><Button label="Read the file back from Meko" size="sm" clickAction={read} /></HStack>}
       {error && <Banner status="error" title={error} />}
       {file && (file.body
         ? <VStack gap={2}>

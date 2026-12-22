@@ -327,6 +327,49 @@ describe("after a restart", () => {
   });
 });
 
+describe("when the server stops in the middle of a save", () => {
+  const FIRST = [...new Set(SESSIONS[0]!.facts.map((f) => f.wording))].toSorted();
+
+  // `lost`: Meko did the work, but the server was gone before the answer came
+  it.each([1, 3, 6, 9, 12, 17, 21, 26, 31, 34, 38].flatMap((at) => [{ at, lost: false }, { at, lost: true }]))("at call $at, answer lost: $lost, the next start writes the rest once", async ({ at, lost }) => {
+    let calls = 0;
+    let isDead = false;
+    const gone = () => new Promise<never>(() => {});
+    let on = false;
+    const s = await stage({
+      around: async (_, run) => {
+        if (!on) return run();
+        if (isDead) return gone();
+        if (++calls < at) return run();
+        isDead = true;
+        if (lost) await run();
+        return gone();
+      },
+    });
+    await s.home.openSession(OPENINGS[0]!, { save: false });
+    for (const line of LINES.filter((l) => l.session === 1)) await s.home.hear(line.person, 1, line.says);
+    for (const p of ["Maya", "Daniel"]) for (const c of s.home.cardsFor(p)) if (c.status === "proposed") await s.home.share(c.id, p, { text: c.text }, { save: false });
+    await s.home.review(1, { save: false });
+    on = true;
+    void s.home.save();
+    while (!isDead) await new Promise((done) => setTimeout(done, 1));
+    await new Promise((done) => setTimeout(done, 5));
+
+    on = false;
+    const home = new Household({ db: s.db, accounts: s.ports, script: LINES });
+    expect((await home.unsaved()).missing).toMatch(/^Not saved to Meko yet/);
+    expect(await home.save()).toBeNull();
+    expect(await home.unsaved()).toEqual({ saving: false, missing: null });
+    const room = await s.ports.Daniel.startConversation(s.packs.household, "check", "check");
+    expect((await s.ports.Daniel.listShared(room)).map((m) => m.text).toSorted()).toEqual(FIRST);
+    // only the five reviews are left unshared: Meko makes a memory of each turn by itself
+    expect(await s.ports.Daniel.listMemories(room)).toHaveLength(5);
+    const added = s.ports.Maya.usage().memoryAdds.used + s.ports.Daniel.usage().memoryAdds.used;
+    expect(added).toBe(FIRST.length + 2); // and one private note each
+    expect(await s.db.query("select session from plan_version where saved")).toHaveLength(1);
+  });
+});
+
 it("a declined card comes back when its owner says it again", async () => {
   const s = await stage();
   await s.home.openSession(OPENINGS[0]!);
@@ -358,7 +401,7 @@ describe("when Meko fails", () => {
     void home.save();
     const report = await home.review(1, { save: false });
     expect(report.advice.length).toBeGreaterThan(0);
-    expect(report.notice).toBe("The plan is complete, but not yet saved to Meko: the trace and the plan file.");
+    expect(report.notice).toBe("Not saved to Meko yet: the trace and the plan file.");
   });
 
   it("one unanswered call ends the attempt, and nothing is counted while Meko is down", async () => {
@@ -394,7 +437,7 @@ describe("when Meko fails", () => {
       expect(amounts(played.report)).toEqual(amounts(expected.report));
       expect(played.report.summary).toBe(expected.report.summary);
       expect(played.report.advice.every((a) => !a.traceSaved)).toBe(true);
-      expect(played.report.notice).toBe("The plan is complete, but not yet saved to Meko: some shared facts, the trace and the plan file. Meko did not answer.");
+      expect(played.report.notice).toBe("Not saved to Meko yet: some shared facts, the trace and the plan file. Meko did not answer.");
       expect(played.notices.length).toBeGreaterThan(0);
     }
     expect(await s.home.trace(1, "trip", "Maya")).toMatchObject({ status: "not_saved", trace: null });

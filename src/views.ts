@@ -23,6 +23,10 @@ export interface HomeView {
   person: string;
   sessions: SessionView[];
   waiting: number;
+  /** The app is writing to Meko now. */
+  saving: boolean;
+  /** What Meko does not have yet and, once the app has stopped trying, why. */
+  unsaved: string | null;
 }
 
 export type PremiseView = Premise & {

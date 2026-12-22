@@ -99,9 +99,9 @@ export interface Shared {
   status: StatusView;
   home: HomeView;
   refresh: () => Promise<void>;
-  /** Says what Meko is missing, or takes the message away. */
+  /** Says what went wrong in a private room, or takes the message away. */
   tell: (notice: string | null) => void;
-  /** Shows the plan of a check-in that was reviewed just now, and files it in Meko meanwhile. */
+  /** Shows the plan of a check-in that was reviewed just now. */
   reviewed: (session: number) => Promise<void>;
 }
 
@@ -109,13 +109,12 @@ function Household({ status }: { status: StatusView }) {
   const { data: home, error, reload } = useHome(true);
   const place = usePlace();
   const isWide = useMediaQuery("(min-width: 1120px)");
+  const isRoomy = useMediaQuery("(min-width: 640px)");
   const [notice, setNotice] = useState<string | null>(null);
-  const [isSaving, setSaving] = useState(false);
-  const [saves, setSaves] = useState(0);
   const [falling, setFalling] = useState<number | null>(null);
 
   const session = home && place.page === "plan" ? (home.sessions.find((s) => s.session === place.session && s.reviewed) ?? newest(home.sessions)) : undefined;
-  const plan = useLoad<PlanView>(session ? `/sessions/${session.session}/plan` : null, `${session?.hash} ${session?.saved} ${saves}`);
+  const plan = useLoad<PlanView>(session ? `/sessions/${session.session}/plan` : null, `${session?.hash} ${session?.saved} ${home?.saving}`);
 
   useEffect(() => {
     if (falling === null || plan.data?.session !== falling) return;
@@ -123,12 +122,10 @@ function Household({ status }: { status: StatusView }) {
     return () => clearTimeout(timer);
   }, [falling, plan.data]);
 
-  async function save() {
-    setSaving(true);
-    try { setNotice((await post<{ notice: string | null }>("/save")).notice); } catch (e) { setNotice(messageOf(e)); }
+  async function saveAgain() {
+    setNotice(null);
+    try { await post("/save"); } catch (e) { setNotice(messageOf(e)); }
     await reload();
-    setSaves((n) => n + 1);
-    setSaving(false);
   }
 
   if (!home) {
@@ -139,16 +136,15 @@ function Household({ status }: { status: StatusView }) {
     status, home, refresh: reload, tell: setNotice,
     reviewed: async (n) => {
       setFalling(n);
-      setSaving(true);
       await reload();
       goTo({ page: "plan", session: n });
-      void save();
     },
   };
   const asked = place.page === "plan" && place.why ? plan.data?.advice.find((a) => a.card.kind === place.why) : undefined;
   const closeWhy = () => goTo({ page: "plan", session: session?.session });
-  const why = asked && session ? <Why session={session.session} advice={asked} onClose={closeWhy} /> : null;
-  const shownNotice = notice ?? (place.page === "plan" && !isSaving ? plan.data?.notice : null) ?? null;
+  const why = asked && session ? <Why session={session.session} advice={asked} isSaving={home.saving} onClose={closeWhy} /> : null;
+  // while a save is running nothing is wrong yet
+  const shownNotice = notice ?? (home.saving ? null : home.unsaved);
 
   const nav = [
     { page: "plan", label: "What still holds" },
@@ -163,7 +159,10 @@ function Household({ status }: { status: StatusView }) {
         <TopNav
           heading={<TopNavHeading heading="Still Holds" logo={<Mark />} headingHref={linkTo({ page: "plan" })} />}
           startContent={nav.map(({ page, label }) => <TopNavItem key={page} label={label} href={linkTo({ page })} isSelected={place.page === page} />)}
-          endContent={<HStack gap={2} align="center"><Text weight="semibold">{home.person}</Text><Button label="Leave" size="sm" clickAction={leave} /></HStack>}
+          endContent={<HStack gap={2} align="center">
+            <HStack gap={1.5} align="center" role="status">{home.saving && <><Spinner size="sm" aria-hidden /><Text type="supporting">{isRoomy ? "Saving to Meko" : "Saving"}</Text></>}</HStack>
+            <Text weight="semibold">{home.person}</Text><Button label="Leave" size="sm" clickAction={leave} />
+          </HStack>}
         />
       }
     >
@@ -175,7 +174,7 @@ function Household({ status }: { status: StatusView }) {
           // a new key starts the next screen at its top
           <LayoutContent key={`${place.page} ${session?.session}`} padding={5}>
             <VStack gap={5} paddingBlockEnd={8}>
-              {shownNotice && <Banner status="warning" title="The plan is ready, but Meko does not have all of it" description={shownNotice} endContent={<Button label="Try saving again" size="sm" clickAction={save} />} />}
+              {shownNotice && <Banner status="warning" title="Meko does not have all of it yet" description={shownNotice} endContent={<Button label="Try saving again" size="sm" clickAction={saveAgain} />} />}
               {error && <Banner status="error" title={error} />}
               {place.page === "plan" && <Plan {...shared} plan={plan} isFalling={falling !== null && falling === plan.data?.session} />}
               {place.page === "room" && <Room {...shared} />}

@@ -69,17 +69,18 @@ export function useLoad<T>(path: string | null, version?: unknown): Loaded<T> {
   return { data: current ? state.data : null, error: current ? state.error : null, reload, set };
 }
 
-/** The other adult may be working in another window, so the shared part is read again now and then. */
+/** The other adult may be working in another window, so the shared part is read again now and then, and every second during a save. */
 export function useHome(signedIn: boolean): Loaded<HomeView> {
   const home = useLoad<HomeView>(signedIn ? "/home" : null);
   const { reload } = home;
+  const isSaving = home.data?.saving ?? false;
   useEffect(() => {
     if (!signedIn) return;
     const again = () => { if (document.visibilityState === "visible") void reload(); };
-    const timer = setInterval(again, 4000);
+    const timer = setInterval(again, isSaving ? 1000 : 4000);
     addEventListener("focus", again);
     return () => { clearInterval(timer); removeEventListener("focus", again); };
-  }, [signedIn, reload]);
+  }, [signedIn, reload, isSaving]);
   return home;
 }
 

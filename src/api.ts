@@ -85,12 +85,16 @@ export function createApi(first: World, restart?: () => Promise<World>) {
     });
   }
 
-  const overview = async (person: string): Promise<HomeView> => ({
-    person,
-    sessions: await sessions(),
-    /** Their own cards only: how many the other adult has is private too. */
-    waiting: world.home.cardsFor(person).filter((c) => c.status === "proposed").length,
-  });
+  async function overview(person: string): Promise<HomeView> {
+    const { saving, missing } = await world.home.unsaved();
+    return {
+      person, saving, unsaved: missing,
+      // read after the line above, so "saved" is never older than "nothing is missing"
+      sessions: await sessions(),
+      /** Their own cards only: how many the other adult has is private too. */
+      waiting: world.home.cardsFor(person).filter((c) => c.status === "proposed").length,
+    };
+  }
 
   async function room(person: string, notice: string | null = null): Promise<RoomView> {
     const lines = talk(person);
@@ -157,15 +161,22 @@ export function createApi(first: World, restart?: () => Promise<World>) {
   api.post("/sessions/:n/open", async (c) => {
     const { session, status } = await numbered(c, "any");
     if (status === "later") throw new Refusal(409, "Finish the earlier check-in first.");
-    const notice = status === "next" ? (await world.home.openSession(OPENINGS[session - 1]!)).notice : null;
-    return c.json({ ...await overview(c.get("person")), notice });
+    if (status === "next") {
+      await world.home.openSession(OPENINGS[session - 1]!, { save: false });
+      world.home.saveLater();
+    }
+    return c.json(await overview(c.get("person")));
   });
 
-  // The plan comes back at once; the browser asks for `save` next, so nobody waits for Meko to see it.
-  api.post("/sessions/:n/review", async (c) => c.json(await plan(await world.home.review((await numbered(c, "open")).session, { save: false }))));
+  api.post("/sessions/:n/review", async (c) => {
+    const report = await world.home.review((await numbered(c, "open")).session, { save: false });
+    world.home.saveLater();
+    return c.json(await plan(report));
+  });
 
   api.get("/sessions/:n/plan", async (c) => c.json(await plan(await world.home.review((await numbered(c, "reviewed")).session, { save: false }))));
 
+  // Opening, sharing and reviewing save by themselves, after the answer. This waits for all of it, or tries again.
   api.post("/save", async (c) => c.json({ notice: await world.home.save() }));
 
   api.post("/sessions/:n/decide", async (c) => {
@@ -209,8 +220,9 @@ export function createApi(first: World, restart?: () => Promise<World>) {
   api.post("/room/cards/:id/check", async (c) => c.json(await world.home.check(c.req.param("id"), c.get("person"), await read(c, Approved))));
 
   api.post("/room/cards/:id/share", async (c) => {
-    const { notice } = await world.home.share(c.req.param("id"), c.get("person"), await read(c, Approved));
-    return c.json(await room(c.get("person"), notice));
+    await world.home.share(c.req.param("id"), c.get("person"), await read(c, Approved), { save: false });
+    world.home.saveLater();
+    return c.json(await room(c.get("person")));
   });
 
   api.post("/room/cards/:id/decline", async (c) => {

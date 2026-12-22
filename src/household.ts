@@ -160,6 +160,9 @@ export class Household {
   #queue: Promise<unknown> = Promise.resolve();
   #saving: Promise<unknown> = Promise.resolve();
   #nextSave: Promise<string | null> | null = null;
+  #savesLeft = 0;
+  /** Why the last save stopped, if it did. */
+  #reason: string | undefined;
 
   constructor({ db, accounts, writer = null, script = [] }: HouseholdOptions) {
     this.#db = db;
@@ -220,8 +223,12 @@ export class Household {
 
   // --- the household -------------------------------------------------------------------------------
 
-  /** Starts a session with the statements everybody can see. Repeating it changes nothing. */
-  async openSession({ session, date, title, facts, learnings }: Opening): Promise<{ notice: string | null }> {
+  /**
+   * Starts a session with the statements everybody can see. Repeating it changes nothing. This and
+   * the two steps below are done once the database has them. With `save: false` they come back
+   * without waiting for Meko; call `save` afterwards.
+   */
+  async openSession({ session, date, title, facts, learnings }: Opening, { save = true } = {}): Promise<{ notice: string | null }> {
     await this.#inTurn(async () => {
       await applyEvent(this.#db, { id: eventId(session), session, date, title, facts });
       const known = await this.#knownFacts();
@@ -231,14 +238,14 @@ export class Household {
         if (!this.#cards.has(card.id) && !known.has(card.id)) this.#cards.set(card.id, declined.has(card.id) ? { ...card, status: "declined" } : card);
       }
     });
-    return { notice: await this.save() };
+    return { notice: save ? await this.save() : (await this.unsaved()).missing };
   }
 
   /**
    * Puts one approved sentence into the family plan and into the household datapack.
    * `text` is what the person approved, word for word; nothing else of theirs is sent.
    */
-  async share(cardId: string, by: string, approved: { text: string; value?: number }): Promise<{ notice: string | null }> {
+  async share(cardId: string, by: string, approved: { text: string; value?: number }, { save = true } = {}): Promise<{ notice: string | null }> {
     await this.#inTurn(async () => {
       const card = this.#cardFor(cardId, by);
       if (card.status === "shared") return;
@@ -259,7 +266,7 @@ export class Household {
       await addFact(this.#db, eventId(session), fact, text === card.text ? card.headline : undefined);
       this.#cards.set(cardId, { ...card, session, status: "shared", sharedBy: by, text, fact });
     });
-    return { notice: await this.save() };
+    return { notice: save ? await this.save() : (await this.unsaved()).missing };
   }
 
   /** Keeps a card out of the plan. Nothing is written anywhere the other adult could look. */
@@ -274,8 +281,7 @@ export class Household {
 
   /**
    * Reviews all earlier advice and has the agents explain the result. The verdicts need nothing but
-   * the database, and calling it again keeps them. With `save: false` the plan comes back without
-   * waiting for Meko; call `save` afterwards, or `review` again.
+   * the database, and calling it again keeps them.
    */
   async review(session: number, { save = true } = {}): Promise<SessionReport> {
     const plan = await this.#inTurn(async () => {
@@ -291,7 +297,7 @@ export class Household {
       }
       throw new Error(`session ${session} has no review`);
     });
-    const notice = save ? await this.save() : missingText(await this.#missing());
+    const notice = save ? await this.save() : (await this.unsaved()).missing;
     const notes = new Map((await this.#notes(session)).map((n) => [n.kind, n]));
     return {
       session, date: plan.event.happened_on, title: plan.event.title, path: plan.path, notice,
@@ -309,13 +315,26 @@ export class Household {
    */
   save(): Promise<string | null> {
     if (this.#nextSave) return this.#nextSave;
+    this.#savesLeft++;
     const next = this.#saving.then(() => {
       this.#nextSave = null;
       return this.#saveMissing();
-    });
+    }).finally(() => { this.#savesLeft--; });
     this.#nextSave = next;
     this.#saving = next.catch(() => {});
     return next;
+  }
+
+  /** Starts a save that nobody waits for. `unsaved` tells how it goes. */
+  saveLater(): void {
+    this.save().catch((error) => console.error("The save stopped:", error));
+  }
+
+  /** Whether a save is running or due, and what Meko does not have yet. The same for both adults. */
+  async unsaved(): Promise<{ saving: boolean; missing: string | null }> {
+    const missing = await this.#missing();
+    const saving = this.#savesLeft > 0;
+    return { saving, missing: missingText(missing, saving ? undefined : this.#reason) };
   }
 
   /** The trace behind one verdict, read back from Meko through the reader's own account. */
@@ -436,13 +455,15 @@ export class Household {
   // --- saving to Meko ------------------------------------------------------------------------------
 
   async #missing(): Promise<Missing> {
-    const facts = await this.#db.query<FactRow>("select id, wording, shared_by from fact where meko_memory_id is null order by session, id");
+    // the reviews first: whatever a review rests on was shared before it, so its facts are in the second answer
     const reviewed = await this.#db.query<ReviewedRow>(REVIEWED, [null]);
+    const facts = await this.#db.query<FactRow>("select id, wording, shared_by from fact where meko_memory_id is null order by session, id");
     return { facts, traces: reviewed.filter((r) => r.explained && !r.traced), plans: reviewed.filter((r) => r.explained && !r.filed) };
   }
 
   async #saveMissing(): Promise<string | null> {
     const { facts, traces, plans } = await this.#missing();
+    this.#reason = undefined;
     if (facts.length + traces.length + plans.length === 0) return null;
     let reason: string | undefined;
     let silent = false;
@@ -462,6 +483,7 @@ export class Household {
     }
     for (const event of traces) await attempt(() => this.#saveTraces(event));
     for (const event of plans) await attempt(() => this.#savePlan(event));
+    this.#reason = reason;
     return reason ? missingText(await this.#missing(), reason) : null;
   }
 
@@ -668,7 +690,7 @@ function missingText({ facts, traces, plans }: Missing, reason?: string): string
   const parts = [facts.length > 0 && "some shared facts", traces.length > 0 && "the trace", plans.length > 0 && "the plan file"].filter(Boolean);
   if (parts.length === 0) return null;
   const list = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0];
-  return `The plan is complete, but not yet saved to Meko: ${list}.${reason ? ` ${reason[0]!.toUpperCase()}${reason.slice(1)}.` : ""}`;
+  return `Not saved to Meko yet: ${list}.${reason ? ` ${reason[0]!.toUpperCase()}${reason.slice(1)}.` : ""}`;
 }
 
 const eventId = (session: number) => `session-${session}`;
