@@ -1,0 +1,117 @@
+{
+  "knowledgebase_search": {
+    "required": [
+      "query",
+      "conversation_id",
+      "datapack_id"
+    ],
+    "accepts": [
+      "agent_id",
+      "conversation_id",
+      "datapack_id",
+      "limit",
+      "query",
+      "skip_conversation"
+    ]
+  },
+  "memory_add": {
+    "required": [
+      "text",
+      "conversation_id"
+    ],
+    "accepts": [
+      "agent_id",
+      "conversation_id",
+      "datapack_id",
+      "messages",
+      "metadata",
+      "run_id",
+      "text"
+    ]
+  },
+  "memory_get_all": {
+    "required": [
+      "conversation_id"
+    ],
+    "accepts": [
+      "agent_id",
+      "conversation_id",
+      "datapack_id",
+      "mine",
+      "page",
+      "page_size",
+      "promoted",
+      "run_id",
+      "user_id"
+    ]
+  },
+  "memory_promote": {
+    "required": [
+      "conversation_id",
+      "memory_ids"
+    ],
+    "accepts": [
+      "agent_id",
+      "conversation_id",
+      "datapack_id",
+      "memory_ids"
+    ]
+  },
+  "conversation_create": {
+    "required": [],
+    "accepts": [
+      "agent_id",
+      "datapack_id",
+      "metadata",
+      "run_id",
+      "session_id",
+      "title"
+    ]
+  },
+  "conversation_add_message": {
+    "required": [
+      "conversation_id",
+      "input",
+      "output"
+    ],
+    "accepts": [
+      "agent_id",
+      "conversation_id",
+      "datapack_id",
+      "input",
+      "metadata",
+      "output",
+      "plan",
+      "reasoning",
+      "seed"
+    ]
+  },
+  "artifact_put": {
+    "required": [
+      "filename",
+      "content_base64",
+      "content_type",
+      "conversation_id"
+    ],
+    "accepts": [
+      "agent_id",
+      "content_base64",
+      "content_type",
+      "conversation_id",
+      "datapack_id",
+      "filename"
+    ]
+  },
+  "artifact_get": {
+    "required": [
+      "content_hash",
+      "conversation_id"
+    ],
+    "accepts": [
+      "agent_id",
+      "content_hash",
+      "conversation_id",
+      "datapack_id"
+    ]
+  }
+}
