@@ -5,7 +5,7 @@ import { review as engineReview } from "../src/engine/engine.ts";
 import { MekoError, type MekoPort } from "../src/meko/port.ts";
 import { LINES, OPENINGS } from "../src/story/private.ts";
 import { SESSIONS } from "../src/story/sessions.ts";
-import { play, stage, type Stage } from "./play.ts";
+import { play, stage, type Stage, wordsIn } from "./play.ts";
 
 const TABLES = ["event", "fact", "recommendation", "family_decision", "review", "review_session", "advice_note", "plan_version"];
 const allRows = async ({ db }: Stage) => JSON.stringify(await Promise.all(TABLES.map((t) => db.query(`select * from ${t} order by 1, 2`))));
@@ -86,13 +86,13 @@ describe.each([{ way: "the stub", wire: false }, { way: "the cloud adapter and M
   });
 
   it("no private word reaches the household datapack, the plan's database or the other adult", async () => {
-    const secrets = LINES.flatMap((l) => l.keeps.map((word) => [l.person, word.toLowerCase()] as const));
+    const secrets = LINES.flatMap((l) => l.keeps.map((word) => [l.person, wordsIn(word)] as const));
     expect(secrets.length).toBeGreaterThan(10);
-    const household = s.meko.dump(s.packs.household).toLowerCase();
-    const plan = (await allRows(s)).toLowerCase();
-    const own = { Maya: s.meko.dump(s.packs.maya).toLowerCase(), Daniel: s.meko.dump(s.packs.daniel).toLowerCase() };
+    const household = wordsIn(s.meko.dump(s.packs.household));
+    const plan = wordsIn(await allRows(s));
+    const own = { Maya: wordsIn(s.meko.dump(s.packs.maya)), Daniel: wordsIn(s.meko.dump(s.packs.daniel)) };
     for (const [person, word] of secrets) {
-      expect(own[person as "Maya"].replaceAll(",", ""), `${word} is in ${person}'s own room`).toContain(word.replaceAll(",", ""));
+      expect(own[person as "Maya"], `${word} is in ${person}'s own room`).toContain(word);
       expect(household, word).not.toContain(word);
       expect(plan, word).not.toContain(word);
       expect(own[person === "Maya" ? "Daniel" : "Maya"], word).not.toContain(word);

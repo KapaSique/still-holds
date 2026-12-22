@@ -66,6 +66,22 @@ describe("incomplete or awkward facts", () => {
     expect((await at(1, overlay)).surplus).toBe(1310 - 2800);
   });
 
+  it.each([
+    ["the old pay runs until the new one starts", { id: "x", kind: "income", person: "Maya", value: 2700, startsOn: "2027-05-01", supersedes: "maya_salary" }, 1310, 1310 - 1200],
+    ["also when the new pay starts mid-month", { id: "x", kind: "income", person: "Maya", value: 2700, startsOn: "2027-05-15", supersedes: "maya_salary" }, 1310, 1310 - 1200],
+    ["a cost is replaced from its first month, never paid twice", { id: "x", kind: "essential", label: "rent", value: 2300, startsOn: "2027-02-15", supersedes: "rent" }, 1310 - 350, 1310 - 350],
+  ] as const)("%s", async (_, fact, next, later) => {
+    expect(await at(1, toOverlay([{ ...fact, sharedBy: "Maya", wording: "From then on." }]))).toMatchObject({ surplus: next, steady_surplus: later });
+  });
+
+  it("a later start replaces one that has not happened yet, and does not run beside it", async () => {
+    const moved = { id: "x", kind: "essential", label: "childcare", value: 1150, startsOn: "2028-02-01", supersedes: "childcare", sharedBy: "Maya", wording: "Childcare starts in February." } as const;
+    const m = await at(2, toOverlay([moved]));
+    expect(m).toMatchObject({ steady_surplus: 69, childcare_cost: 1150 });
+    // December and January are ordinary months again, so nothing more has to be saved for them
+    expect(m.dated_left).toBe((await at(2)).dated_left);
+  });
+
   it("a dated cost that is due but not confirmed as paid is unknown", async () => {
     expect((await metrics(db, "2027-10-05", 2)).dated_left).toBeNull();
   });

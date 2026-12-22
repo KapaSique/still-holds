@@ -14,7 +14,8 @@
     "dev": "node --watch src/server.ts --stand-in",
     "dev:web": "vite",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "measure": "node scripts/measure.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.18.0",

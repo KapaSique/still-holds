@@ -67,6 +67,33 @@ describe("each verdict and its edge", () => {
     expect(v.card_extra).toMatchObject({ verdict: "needs_answer", metric: "card_balance", cause_fact_ids: [] });
   });
 
+  it("an amount that depends on an outdated statement is unknown too", async () => {
+    const v = await after([], "2027-08-02");
+    for (const kind of ["card_extra", "house"]) expect(v[kind], kind).toMatchObject({ verdict: "needs_answer", amount_after: null });
+  });
+
+  it("without a known income no share of it has an amount", async () => {
+    const v = await after([], "2027-02-10", [{ id: "daniel_income", staleAfter: "2027-02-01" }]);
+    for (const kind of ["card_extra", "buffer_3m", "house"]) expect(v[kind], kind).toMatchObject({ verdict: "needs_answer", amount_after: null });
+    expect(v.trip!.verdict).toBe("needs_answer");
+  });
+
+  it("money is not moved on from a debt whose rate is unknown", async () => {
+    const v = await after([], "2027-02-10", [{ id: "card_apr", staleAfter: "2027-02-01" }]);
+    expect(v.card_extra!.verdict).toBe("needs_answer");
+    expect(v.house).toMatchObject({ verdict: "needs_answer", amount_after: null });
+  });
+
+  it("asks before sharing out money that an unconfirmed payment may have taken", async () => {
+    const v = await after([], "2027-08-02", [{ id: "card_jan", staleAfter: undefined }, { id: "buffer_jan", staleAfter: undefined }, { id: "house_jan", staleAfter: undefined }]);
+    expect(v.card_extra!.verdict).toBe("holds");
+    await applyEvent(db, { id: "due", session: 3, date: "2027-08-20", title: "Due", facts: [
+      { id: "costs", kind: "one_off", label: "baby", value: 3500, startsOn: "2027-08-10", sharedBy: "Maya", wording: "test" },
+    ] });
+    const due = Object.fromEntries((await review(db, "2027-08-20", 3)).map((x) => [x.kind, x]));
+    expect(due.card_extra).toMatchObject({ verdict: "needs_answer", amount_after: null, metric: "dated_need_monthly", cause_fact_ids: ["costs"] });
+  });
+
   it("no free money pauses advice at $0, never below", async () => {
     const v = await after([{ id: "d2", kind: "income", person: "Daniel", value: 2800 - 1310, supersedes: "daniel_income" }]);
     for (const kind of ["card_extra", "buffer_3m", "house"]) expect(v[kind]).toMatchObject({ verdict: "holds_new_amount", amount_after: 0 });

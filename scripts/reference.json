@@ -1,0 +1,765 @@
+{
+ "story": [
+  [
+   {
+    "kind": "card_extra",
+    "verdict": "new",
+    "before": null,
+    "after": 780,
+    "causes": []
+   },
+   {
+    "kind": "buffer_3m",
+    "verdict": "new",
+    "before": null,
+    "after": 320,
+    "causes": []
+   },
+   {
+    "kind": "house",
+    "verdict": "new",
+    "before": null,
+    "after": 210,
+    "causes": []
+   },
+   {
+    "kind": "trip",
+    "verdict": "new",
+    "before": null,
+    "after": 1800,
+    "causes": []
+   },
+   {
+    "kind": "flex_cap",
+    "verdict": "new",
+    "before": null,
+    "after": 900,
+    "causes": []
+   },
+   {
+    "kind": "car_refi",
+    "verdict": "new",
+    "before": null,
+    "after": 205,
+    "causes": []
+   }
+  ],
+  [
+   {
+    "kind": "card_extra",
+    "verdict": "holds_new_amount",
+    "before": 780,
+    "after": 70,
+    "causes": [
+     "baby_costs",
+     "groceries_actual",
+     "maya_leave"
+    ]
+   },
+   {
+    "kind": "baby_fund",
+    "verdict": "new",
+    "before": null,
+    "after": 1140,
+    "causes": [
+     "baby_costs"
+    ]
+   },
+   {
+    "kind": "buffer_3m",
+    "verdict": "no_longer_holds",
+    "before": 320,
+    "after": null,
+    "causes": [
+     "baby"
+    ]
+   },
+   {
+    "kind": "buffer_6m",
+    "verdict": "new",
+    "before": null,
+    "after": 0,
+    "causes": [
+     "baby"
+    ]
+   },
+   {
+    "kind": "house",
+    "verdict": "no_longer_holds",
+    "before": 210,
+    "after": null,
+    "causes": [
+     "baby_costs"
+    ]
+   },
+   {
+    "kind": "trip",
+    "verdict": "no_longer_holds",
+    "before": 1800,
+    "after": null,
+    "causes": [
+     "baby_costs"
+    ]
+   },
+   {
+    "kind": "flex_cap",
+    "verdict": "holds",
+    "before": 900,
+    "after": 900,
+    "causes": []
+   },
+   {
+    "kind": "childcare_slot",
+    "verdict": "new",
+    "before": null,
+    "after": 1150,
+    "causes": [
+     "childcare"
+    ]
+   }
+  ],
+  [
+   {
+    "kind": "card_extra",
+    "verdict": "no_longer_holds",
+    "before": 70,
+    "after": null,
+    "causes": [
+     "daniel_contract_ends"
+    ]
+   },
+   {
+    "kind": "baby_fund",
+    "verdict": "done",
+    "before": 1140,
+    "after": null,
+    "causes": [
+     "baby_paid"
+    ]
+   },
+   {
+    "kind": "buffer_6m",
+    "verdict": "holds",
+    "before": 0,
+    "after": 0,
+    "causes": []
+   },
+   {
+    "kind": "flex_cap",
+    "verdict": "no_longer_holds",
+    "before": 900,
+    "after": null,
+    "causes": [
+     "daniel_contract_ends"
+    ]
+   },
+   {
+    "kind": "flex_cut",
+    "verdict": "new",
+    "before": null,
+    "after": 450,
+    "causes": [
+     "daniel_contract_ends"
+    ]
+   },
+   {
+    "kind": "childcare_slot",
+    "verdict": "no_longer_holds",
+    "before": 1150,
+    "after": null,
+    "causes": [
+     "daniel_contract_ends"
+    ]
+   },
+   {
+    "kind": "childcare_delay",
+    "verdict": "new",
+    "before": null,
+    "after": 1150,
+    "causes": [
+     "daniel_contract_ends"
+    ]
+   },
+   {
+    "kind": "car_refi",
+    "verdict": "reopened",
+    "before": 205,
+    "after": 205,
+    "causes": [
+     "daniel_contract_ends"
+    ]
+   }
+  ]
+ ],
+ "pay cut": [
+  [
+   {
+    "kind": "card_extra",
+    "verdict": "new",
+    "before": null,
+    "after": 780,
+    "causes": []
+   },
+   {
+    "kind": "buffer_3m",
+    "verdict": "new",
+    "before": null,
+    "after": 320,
+    "causes": []
+   },
+   {
+    "kind": "house",
+    "verdict": "new",
+    "before": null,
+    "after": 210,
+    "causes": []
+   },
+   {
+    "kind": "trip",
+    "verdict": "new",
+    "before": null,
+    "after": 1800,
+    "causes": []
+   },
+   {
+    "kind": "flex_cap",
+    "verdict": "new",
+    "before": null,
+    "after": 900,
+    "causes": []
+   },
+   {
+    "kind": "car_refi",
+    "verdict": "new",
+    "before": null,
+    "after": 205,
+    "causes": []
+   }
+  ],
+  [
+   {
+    "kind": "card_extra",
+    "verdict": "holds",
+    "before": 780,
+    "after": 780,
+    "causes": []
+   },
+   {
+    "kind": "buffer_3m",
+    "verdict": "holds",
+    "before": 320,
+    "after": 320,
+    "causes": []
+   },
+   {
+    "kind": "house",
+    "verdict": "holds",
+    "before": 210,
+    "after": 210,
+    "causes": []
+   },
+   {
+    "kind": "trip",
+    "verdict": "holds",
+    "before": 1800,
+    "after": 1800,
+    "causes": []
+   },
+   {
+    "kind": "flex_cap",
+    "verdict": "holds",
+    "before": 900,
+    "after": 900,
+    "causes": []
+   }
+  ]
+ ],
+ "cheap card": [
+  [
+   {
+    "kind": "card_extra",
+    "verdict": "new",
+    "before": null,
+    "after": 780,
+    "causes": []
+   },
+   {
+    "kind": "buffer_3m",
+    "verdict": "new",
+    "before": null,
+    "after": 320,
+    "causes": []
+   },
+   {
+    "kind": "house",
+    "verdict": "new",
+    "before": null,
+    "after": 210,
+    "causes": []
+   },
+   {
+    "kind": "trip",
+    "verdict": "new",
+    "before": null,
+    "after": 1800,
+    "causes": []
+   },
+   {
+    "kind": "flex_cap",
+    "verdict": "new",
+    "before": null,
+    "after": 900,
+    "causes": []
+   },
+   {
+    "kind": "car_refi",
+    "verdict": "new",
+    "before": null,
+    "after": 205,
+    "causes": []
+   }
+  ],
+  [
+   {
+    "kind": "card_extra",
+    "verdict": "no_longer_holds",
+    "before": 780,
+    "after": null,
+    "causes": [
+     "card_low"
+    ]
+   },
+   {
+    "kind": "buffer_3m",
+    "verdict": "holds_new_amount",
+    "before": 320,
+    "after": 330,
+    "causes": [
+     "phone_down"
+    ]
+   },
+   {
+    "kind": "house",
+    "verdict": "holds_new_amount",
+    "before": 210,
+    "after": 1010,
+    "causes": [
+     "card_low",
+     "phone_down"
+    ]
+   },
+   {
+    "kind": "trip",
+    "verdict": "holds",
+    "before": 1800,
+    "after": 1800,
+    "causes": []
+   },
+   {
+    "kind": "flex_cap",
+    "verdict": "holds",
+    "before": 900,
+    "after": 900,
+    "causes": []
+   }
+  ]
+ ],
+ "rent up": [
+  [
+   {
+    "kind": "card_extra",
+    "verdict": "new",
+    "before": null,
+    "after": 780,
+    "causes": []
+   },
+   {
+    "kind": "buffer_3m",
+    "verdict": "new",
+    "before": null,
+    "after": 320,
+    "causes": []
+   },
+   {
+    "kind": "house",
+    "verdict": "new",
+    "before": null,
+    "after": 210,
+    "causes": []
+   },
+   {
+    "kind": "trip",
+    "verdict": "new",
+    "before": null,
+    "after": 1800,
+    "causes": []
+   },
+   {
+    "kind": "flex_cap",
+    "verdict": "new",
+    "before": null,
+    "after": 900,
+    "causes": []
+   },
+   {
+    "kind": "car_refi",
+    "verdict": "new",
+    "before": null,
+    "after": 205,
+    "causes": []
+   }
+  ],
+  [
+   {
+    "kind": "card_extra",
+    "verdict": "holds_new_amount",
+    "before": 780,
+    "after": 400,
+    "causes": [
+     "card_may"
+    ]
+   },
+   {
+    "kind": "buffer_3m",
+    "verdict": "holds",
+    "before": 320,
+    "after": 320,
+    "causes": []
+   },
+   {
+    "kind": "house",
+    "verdict": "holds_new_amount",
+    "before": 210,
+    "after": 590,
+    "causes": [
+     "card_may"
+    ]
+   },
+   {
+    "kind": "trip",
+    "verdict": "holds",
+    "before": 1800,
+    "after": 1800,
+    "causes": []
+   },
+   {
+    "kind": "flex_cap",
+    "verdict": "holds",
+    "before": 900,
+    "after": 900,
+    "causes": []
+   }
+  ]
+ ],
+ "statements too old": [
+  [
+   {
+    "kind": "card_extra",
+    "verdict": "new",
+    "before": null,
+    "after": 780,
+    "causes": []
+   },
+   {
+    "kind": "buffer_3m",
+    "verdict": "new",
+    "before": null,
+    "after": 320,
+    "causes": []
+   },
+   {
+    "kind": "house",
+    "verdict": "new",
+    "before": null,
+    "after": 210,
+    "causes": []
+   },
+   {
+    "kind": "trip",
+    "verdict": "new",
+    "before": null,
+    "after": 1800,
+    "causes": []
+   },
+   {
+    "kind": "flex_cap",
+    "verdict": "new",
+    "before": null,
+    "after": 900,
+    "causes": []
+   },
+   {
+    "kind": "car_refi",
+    "verdict": "new",
+    "before": null,
+    "after": 205,
+    "causes": []
+   }
+  ],
+  [
+   {
+    "kind": "card_extra",
+    "verdict": "needs_answer",
+    "before": 780,
+    "after": null,
+    "causes": []
+   },
+   {
+    "kind": "buffer_3m",
+    "verdict": "needs_answer",
+    "before": 320,
+    "after": null,
+    "causes": []
+   },
+   {
+    "kind": "house",
+    "verdict": "needs_answer",
+    "before": 210,
+    "after": null,
+    "causes": []
+   },
+   {
+    "kind": "trip",
+    "verdict": "no_longer_holds",
+    "before": 1800,
+    "after": null,
+    "causes": [
+     "transport_aug"
+    ]
+   },
+   {
+    "kind": "flex_cap",
+    "verdict": "holds",
+    "before": 900,
+    "after": 900,
+    "causes": []
+   }
+  ]
+ ],
+ "twins in june": [
+  [
+   {
+    "kind": "card_extra",
+    "verdict": "new",
+    "before": null,
+    "after": 780,
+    "causes": []
+   },
+   {
+    "kind": "buffer_3m",
+    "verdict": "new",
+    "before": null,
+    "after": 320,
+    "causes": []
+   },
+   {
+    "kind": "house",
+    "verdict": "new",
+    "before": null,
+    "after": 210,
+    "causes": []
+   },
+   {
+    "kind": "trip",
+    "verdict": "new",
+    "before": null,
+    "after": 1800,
+    "causes": []
+   },
+   {
+    "kind": "flex_cap",
+    "verdict": "new",
+    "before": null,
+    "after": 900,
+    "causes": []
+   },
+   {
+    "kind": "car_refi",
+    "verdict": "new",
+    "before": null,
+    "after": 205,
+    "causes": []
+   }
+  ],
+  [
+   {
+    "kind": "card_extra",
+    "verdict": "holds_new_amount",
+    "before": 780,
+    "after": 0,
+    "causes": [
+     "twin_costs"
+    ]
+   },
+   {
+    "kind": "baby_fund",
+    "verdict": "new",
+    "before": null,
+    "after": 1830,
+    "causes": [
+     "twin_costs"
+    ]
+   },
+   {
+    "kind": "buffer_3m",
+    "verdict": "no_longer_holds",
+    "before": 320,
+    "after": null,
+    "causes": [
+     "daniel_leave",
+     "twin_a",
+     "twin_b",
+     "twin_costs"
+    ]
+   },
+   {
+    "kind": "buffer_6m",
+    "verdict": "new",
+    "before": null,
+    "after": 0,
+    "causes": [
+     "daniel_leave",
+     "twin_a",
+     "twin_b",
+     "twin_costs"
+    ]
+   },
+   {
+    "kind": "house",
+    "verdict": "no_longer_holds",
+    "before": 210,
+    "after": null,
+    "causes": [
+     "twin_costs"
+    ]
+   },
+   {
+    "kind": "trip",
+    "verdict": "no_longer_holds",
+    "before": 1800,
+    "after": null,
+    "causes": [
+     "twin_costs"
+    ]
+   },
+   {
+    "kind": "flex_cap",
+    "verdict": "holds",
+    "before": 900,
+    "after": 900,
+    "causes": []
+   }
+  ]
+ ],
+ "one income": [
+  [
+   {
+    "kind": "card_extra",
+    "verdict": "new",
+    "before": null,
+    "after": 780,
+    "causes": []
+   },
+   {
+    "kind": "buffer_3m",
+    "verdict": "new",
+    "before": null,
+    "after": 320,
+    "causes": []
+   },
+   {
+    "kind": "house",
+    "verdict": "new",
+    "before": null,
+    "after": 210,
+    "causes": []
+   },
+   {
+    "kind": "trip",
+    "verdict": "new",
+    "before": null,
+    "after": 1800,
+    "causes": []
+   },
+   {
+    "kind": "flex_cap",
+    "verdict": "new",
+    "before": null,
+    "after": 900,
+    "causes": []
+   },
+   {
+    "kind": "car_refi",
+    "verdict": "new",
+    "before": null,
+    "after": 205,
+    "causes": []
+   }
+  ],
+  [
+   {
+    "kind": "card_extra",
+    "verdict": "no_longer_holds",
+    "before": 780,
+    "after": null,
+    "causes": [
+     "daniel_stops"
+    ]
+   },
+   {
+    "kind": "buffer_3m",
+    "verdict": "done",
+    "before": 320,
+    "after": null,
+    "causes": [
+     "buffer_big"
+    ]
+   },
+   {
+    "kind": "house",
+    "verdict": "no_longer_holds",
+    "before": 210,
+    "after": null,
+    "causes": [
+     "daniel_stops"
+    ]
+   },
+   {
+    "kind": "trip",
+    "verdict": "no_longer_holds",
+    "before": 1800,
+    "after": null,
+    "causes": [
+     "daniel_stops"
+    ]
+   },
+   {
+    "kind": "flex_cap",
+    "verdict": "no_longer_holds",
+    "before": 900,
+    "after": null,
+    "causes": [
+     "daniel_stops"
+    ]
+   },
+   {
+    "kind": "flex_cut",
+    "verdict": "new",
+    "before": null,
+    "after": 450,
+    "causes": [
+     "daniel_stops"
+    ]
+   },
+   {
+    "kind": "car_refi",
+    "verdict": "reopened",
+    "before": 205,
+    "after": 205,
+    "causes": [
+     "daniel_stops"
+    ]
+   }
+  ]
+ ]
+}

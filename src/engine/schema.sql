@@ -159,36 +159,72 @@ on conflict (kind, role, grp, ord) do update
   set metric = excluded.metric, op = excluded.op, threshold = excluded.threshold;
 
 create or replace function floor10(numeric) returns numeric language sql immutable as
-$$ select greatest(0, floor($1 / 10) * 10) $$;
+$$ select case when $1 is not null then greatest(0, floor($1 / 10) * 10) end $$;
+
+-- "least" skips an unknown value; this one stays unknown.
+create or replace function lower_of(numeric, numeric) returns numeric language sql immutable as
+$$ select case when $1 is not null and $2 is not null then least($1, $2) end $$;
 
 -- Does a measured value satisfy a premise? NULL when the value is unknown.
 create or replace function meets(p_value numeric, p_op text, p_threshold numeric) returns boolean language sql immutable as
 $$ select case p_op when '>=' then p_value >= p_threshold when '<' then p_value < p_threshold else p_value = p_threshold end $$;
 
--- The newest version of every fact known by p_session. p_overlay adds, replaces ("supersedes")
+-- Every fact known by p_session, replaced ones too. p_overlay adds, replaces ("supersedes")
 -- or removes ("removed": true) facts without writing anything; "what if" and cause-finding use it.
-create or replace function live_facts(p_as_of date, p_session int, p_overlay jsonb default '[]')
-returns table (id text, kind text, person text, label text, value numeric, starts_on date, ends_on date, session int)
+create or replace function known_facts(p_as_of date, p_session int, p_overlay jsonb default '[]')
+returns table (id text, kind text, person text, label text, value numeric, starts_on date, ends_on date, supersedes text, session int)
 language sql stable as $$
   with overlay as (
     select e ->> 'id' as id, e ->> 'kind' as kind, e ->> 'person' as person, e ->> 'label' as label,
            (e ->> 'value')::numeric as value, (e ->> 'starts_on')::date as starts_on, (e ->> 'ends_on')::date as ends_on,
            e ->> 'supersedes' as supersedes, coalesce((e ->> 'removed')::boolean, false) as removed
       from jsonb_array_elements(p_overlay) e
-  ), known as (
-    select f.id, f.kind, f.person, f.label,
-           case when f.stale_after < p_as_of then null else f.value end as value,
-           f.starts_on, f.ends_on, f.supersedes, f.session
-      from fact f
-     where f.session <= p_session and not exists (select 1 from overlay o where o.id = f.id)
-    union all
-    select o.id, o.kind, o.person, o.label, o.value, o.starts_on, o.ends_on, o.supersedes, p_session + 1
-      from overlay o
-     where not exists (select 1 from overlay r where r.id = o.id and r.removed)
+  )
+  select f.id, f.kind, f.person, f.label,
+         case when f.stale_after < p_as_of then null else f.value end,
+         f.starts_on, f.ends_on, f.supersedes, f.session
+    from fact f
+   where f.session <= p_session and not exists (select 1 from overlay o where o.id = f.id)
+  union all
+  select o.id, o.kind, o.person, o.label, o.value, o.starts_on, o.ends_on, o.supersedes, p_session + 1
+    from overlay o
+   where not exists (select 1 from overlay r where r.id = o.id and r.removed)
+$$;
+
+-- The newest version of every fact known by p_session.
+create or replace function live_facts(p_as_of date, p_session int, p_overlay jsonb default '[]')
+returns table (id text, kind text, person text, label text, value numeric, starts_on date, ends_on date, session int)
+language sql stable as $$
+  with known as materialized (
+    select * from known_facts(p_as_of, p_session, p_overlay)
   )
   select k.id, k.kind, k.person, k.label, k.value, k.starts_on, k.ends_on, k.session
     from known k
    where not exists (select 1 from known newer where newer.supersedes = k.id)
+$$;
+
+-- What still runs although a newer fact replaces it, because the newer one starts later: "from May
+-- I earn less" leaves April's pay alone. A fact that had not begun itself was only moved, not outlived.
+create or replace function outgoing_facts(p_as_of date, p_session int, p_overlay jsonb default '[]')
+returns table (id text, kind text, person text, label text, value numeric, starts_on date, ends_on date, session int)
+language sql stable as $$
+  with recursive known as materialized (
+    select * from known_facts(p_as_of, p_session, p_overlay)
+  ), back as (
+    select newer.starts_on as next_on, old.*
+      from known newer join known old on old.id = newer.supersedes
+     where newer.starts_on > p_as_of and not exists (select 1 from known k where k.supersedes = newer.id)
+    union all
+    select back.next_on, old.* from back join known old on old.id = back.supersedes where back.starts_on > p_as_of
+  )
+  select id, kind, person, label, value, starts_on,
+         -- a month split between the two belongs to the old income, or to the new cost
+         least(ends_on, case when kind in ('income', 'benefit')
+                             then (date_trunc('month', (next_on - 1)::timestamp) + interval '1 month')::date - 1
+                             else date_trunc('month', next_on::timestamp)::date - 1 end),
+         session
+    from back
+   where coalesce(starts_on, p_as_of) <= p_as_of
 $$;
 
 -- Every measured value the advice depends on. NULL means "we don't know", never zero.
@@ -199,6 +235,9 @@ language sql stable as $$
     select * from live_facts(p_as_of, p_session, p_overlay)
   ), flow_fact as (
     select * from f where kind in ('income', 'benefit', 'leave', 'essential', 'flexible', 'commitment', 'debt_min')
+    union all
+    select * from outgoing_facts(p_as_of, p_session, p_overlay)
+     where kind in ('income', 'benefit', 'essential', 'flexible', 'commitment', 'debt_min')
   ), start as (
     select (date_trunc('month', p_as_of::timestamp) + interval '1 month')::date as next_m
   ), span as (
@@ -369,9 +408,9 @@ language sql stable as $$
   ), share as (
     -- free money: 60% to expensive debt, 25% to the buffer, the rest to the house; a dated goal comes first
     select v.*,
-           case when s.card_on then case when dated > 0 then least(floor10(room), card) else least(floor10(surplus * 0.60), card) end else 0 end as card_extra,
-           case when s.buffer_on and dated = 0 then floor10(surplus * 0.25) else 0 end as buffer
-      from v, (select bool_or(state.kind = 'card_extra' and reason and done is not true) as card_on,
+           case when not s.card_on then 0 when s.card_on then lower_of(floor10(case when dated > 0 then room when dated = 0 then surplus * 0.60 end), card) end as card_extra,
+           case when not s.buffer_on or dated > 0 then 0 when dated = 0 then floor10(surplus * 0.25) end as buffer
+      from v, (select (select reason and done is not true from state where state.kind = 'card_extra') as card_on,
                       bool_or(state.kind in ('buffer_3m', 'buffer_6m') and reason and done is not true) as buffer_on from state) s
   )
   select s.kind, case when s.has_done then s.done else false end, s.reason, s.refusal,
@@ -381,7 +420,7 @@ language sql stable as $$
            when 'buffer_3m' then share.buffer
            when 'buffer_6m' then share.buffer
            when 'house' then case when share.dated > 0 then 0
-                else least(floor10(share.surplus - share.card_extra - share.buffer), share.house_left) end
+                else lower_of(floor10(share.surplus - share.card_extra - share.buffer), share.house_left) end
            when 'trip' then share.trip
            when 'flex_cap' then share.flexible
            when 'flex_cut' then floor10(share.flexible * 0.5)
@@ -391,9 +430,11 @@ language sql stable as $$
          end,
          s.done_metric, s.reason_metric, s.refusal_metric,
          case s.kind
-           when 'card_extra' then case when share.dated > 0 then 'room_after_dated' else 'surplus' end
+           when 'card_extra' then case when share.dated is null then 'dated_need_monthly' when share.dated > 0 then 'room_after_dated' else 'surplus' end
            when 'baby_fund' then 'dated_need_monthly'
-           when 'buffer_3m' then 'surplus' when 'buffer_6m' then 'surplus' when 'house' then 'surplus'
+           when 'buffer_3m' then case when share.dated is null then 'dated_need_monthly' else 'surplus' end
+           when 'buffer_6m' then case when share.dated is null then 'dated_need_monthly' else 'surplus' end
+           when 'house' then 'surplus'
            when 'trip' then 'trip_cost' when 'flex_cap' then 'flexible' when 'flex_cut' then 'flexible'
            when 'childcare_slot' then 'childcare_cost' when 'childcare_delay' then 'childcare_cost'
            when 'car_refi' then 'car_payment'
@@ -423,9 +464,10 @@ language sql stable as $$
                when n.done then 'done'
                when n.reason is null or n.done is null then 'needs_answer'
                when not n.reason then 'no_longer_holds'
+               when n.amount is null then 'needs_answer'
                when abs(n.amount - l.amount) >= 10 then 'holds_new_amount'
                else 'holds' end
-             when n.done is distinct from false or n.reason is distinct from true then null
+             when n.done is distinct from false or n.reason is distinct from true or n.amount is null then null
              when l.status = 'declined' then case when n.refusal = false then 'reopened' end
              else 'new'
            end as verdict
@@ -433,7 +475,7 @@ language sql stable as $$
   ), told as (
     select j.*, case j.verdict
              when 'done' then j.done_metric
-             when 'needs_answer' then case when j.reason is null then j.reason_metric else j.done_metric end
+             when 'needs_answer' then case when j.reason is null then j.reason_metric when j.done is null then j.done_metric else j.amount_metric end
              when 'reopened' then j.refusal_metric
              when 'holds' then null
              when 'holds_new_amount' then j.amount_metric
@@ -451,7 +493,7 @@ language sql stable as $$
       from told t join without w on w.kind = t.kind
      where case t.verdict
              when 'done' then w.done is distinct from true
-             when 'needs_answer' then w.reason is not null and w.done is not null
+             when 'needs_answer' then w.reason is not null and w.done is not null and w.amount is not null
              when 'no_longer_holds' then w.reason
              when 'holds_new_amount' then abs(w.amount - t.was) < abs(t.amount - t.was)
              when 'new' then w.reason is distinct from true
@@ -459,7 +501,7 @@ language sql stable as $$
              else false end
   )
   select t.kind, c.position, t.verdict, t.was,
-         case when t.verdict not in ('done', 'no_longer_holds') then t.amount end, t.key_metric, before.value, after.value,
+         case when t.verdict not in ('done', 'no_longer_holds', 'needs_answer') then t.amount end, t.key_metric, before.value, after.value,
          case when t.verdict in ('holds', 'needs_answer') or exists (select 1 from cause where cause.kind = t.kind)
               then coalesce((select array_agg(x.fact_id order by case when t.verdict = 'holds_new_amount' then x.distance end, x.fact_id) from cause x where x.kind = t.kind), '{}')
               -- no single fact explains it: show all of them

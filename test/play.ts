@@ -37,3 +37,6 @@ export async function stage(options: { ceiling?: Spent; writer?: Writer; wire?: 
 export function play(on: Stage, session: number): Promise<{ report: SessionReport; notices: string[] }> {
   return playSession(on, session, ["Maya", "Daniel"]);
 }
+
+/** What a datapack says, for leak checks: lower case, "3,300" as "3300", and no random ids, which now and then contain "3300". */
+export const wordsIn = (dump: string): string => dump.replace(/\b(?:[0-9a-f]{32,}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b/g, "").toLowerCase().replaceAll(",", "");

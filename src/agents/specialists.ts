@@ -32,14 +32,17 @@ export function agentFor(kind: string): Specialist {
 
 const LONGEST = 420;
 
-/** Asks the model for the texts and keeps only those whose every number was in the item it was shown. */
+/** Whether a text about an item may be shown: short, and every number in it was in the item. */
+export const showable = (text: string, item: object): boolean => text.length <= LONGEST && checkNumbers(text, [], [JSON.stringify(item)]);
+
+/** Asks the model for the texts and keeps only the showable ones. */
 async function written(writer: Writer | null, role: string, items: { id: string }[]): Promise<Map<string, string>> {
   if (!writer || items.length === 0) return new Map();
   try {
     const texts = await writer.explain(role, items);
     return new Map(items.flatMap((item) => {
       const text = texts.get(item.id)?.trim();
-      return text && text.length <= LONGEST && checkNumbers(text, [], [JSON.stringify(item)]) ? [[item.id, text] as const] : [];
+      return text && showable(text, item) ? [[item.id, text] as const] : [];
     }));
   } catch {
     return new Map();
