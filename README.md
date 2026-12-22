@@ -104,15 +104,15 @@ flowchart LR
 
 | Part of Meko | What it does here | Code | Seen working on real Meko |
 |---|---|---|---|
-| Datapacks and members | One private room per adult, one shared household | [`household.ts`](src/household.ts) | Yes: the second account joined, and was refused the first one's private datapack |
-| Conversations | What an adult tells their assistant, and every agent's review, is a turn with `reasoning` and `plan`. Questions to one's own assistant only read, so they are not saved | [`cloud.ts`](src/meko/cloud.ts) | Yes with `reasoning`; `plan` not yet |
-| Memory | Private notes stay unpromoted in the private datapack. An approved sentence is written to `household` and promoted | [`household.ts`](src/household.ts) | Yes: the second account read the promoted fact |
-| Learnings | "Groceries really run $871 a month, 12% over plan" waits as a card. Either adult decides for both: a yes makes it shared knowledge, a no keeps it out. Nobody can reword it, because the family reads it as measured | [`household.ts`](src/household.ts) | Promotion, yes. This card, not yet |
-| Decision traces | **Why?** reads the specialist's reasoning back from Meko through the reader's own account | [`Why.tsx`](web/Why.tsx) | Yes: both accounts read a trace |
-| Artifacts | Each plan version is a JSON file that names the hash of the version before it. The screen reads it back and checks the hash | [`Sessions.tsx`](web/Sessions.tsx) | Not yet |
-| Knowledge search | Implemented and covered by the contract test. The app itself lists shared facts instead: a budget needs all of them, not the most similar ones | [`port.ts`](src/meko/port.ts) | Yes: it found the promoted fact |
+| Datapacks and members | One private room per adult, one shared household | [`household.ts`](src/household.ts) | Yes: the second account reads `household` and is refused the first one's private datapack |
+| Conversations | What an adult tells their assistant, and every agent's review, is a turn with `reasoning` and `plan`. Questions to one's own assistant only read, so they are not saved | [`cloud.ts`](src/meko/cloud.ts) | Yes: 4 turns from the adults, 15 from the agents with `reasoning` and `plan` |
+| Memory | Private notes stay unpromoted in the private datapack. An approved sentence is written to `household` and promoted | [`household.ts`](src/household.ts) | Yes: all 38 shared sentences are there once, and both accounts read them |
+| Learnings | "Groceries really run $871 a month, 12% over plan" waits as a card. Either adult decides for both: a yes makes it shared knowledge, a no keeps it out. Nobody can reword it, because the family reads it as measured | [`household.ts`](src/household.ts) | Yes: Maya approved this card, and the sentence is in `household` |
+| Decision traces | **Why?** reads the specialist's reasoning back from Meko through the reader's own account | [`Why.tsx`](web/Why.tsx) | Yes: both accounts read all 15 |
+| Artifacts | Each plan version is a JSON file that names the hash of the version before it. The screen reads it back and checks the hash | [`Sessions.tsx`](web/Sessions.tsx) | Yes: all 3 files came back with the same hash, for both accounts |
+| Knowledge search | Implemented and covered by the contract test. The app itself lists shared facts instead: a budget needs all of them, not the most similar ones | [`port.ts`](src/meko/port.ts) | Yes, in a separate access check: it found the promoted fact |
 
-"Yes" means a separate access check with two real Free accounts on 22 December 2026. **The app itself has so far run only on the stand-in**, and through our cloud adapter against Meko's message format in the tests. There are no figures from real Meko in this README.
+"Yes" means a run of the whole story on two real Free accounts on 22 December 2026, without Claude. A script sent the same requests the screens send; then we read the results on the screens as both adults. See [what it showed](#one-run-on-real-meko).
 
 **How the context gets better together.** Each approved sentence can replace an earlier one, and the old one is kept. A private message never changes the plan, an approved one can overturn advice from two check-ins ago, and the family's own "no" is remembered with its reason.
 
@@ -155,11 +155,29 @@ All of these run on the stand-in, without a language model. Repeat them with `np
 
 This checks that the app follows its rules. It does not show that the rules suit a real family.
 
-**Not measured yet:** how long a stranger needs to understand one verdict from its record, how often Claude writes a wrong number, and anything on real Meko.
+**Not measured yet:** how long a stranger needs to understand one verdict from its record, and how often Claude writes a wrong number.
+
+### One run on real Meko
+
+| Question | Result, 22 December 2026 |
+|---|---|
+| Same plan as on the stand-in? | Yes, in all three check-ins: every verdict, amount and sentence |
+| Same spending? | Yes: 17 turns and 35 `memory_add` for Maya, 2 and 7 for Daniel, no searches. This is our own count of calls; Meko does not show its count to an API key |
+| Private words in `household`? | 0 of 11, in the memories, the 15 traces and the 3 files |
+| After a restart? | Everything was there, and nothing was written twice |
+| How long does saving take? | One approved sentence: usually 3 seconds, at worst 13. A finished review: 3 to 6 seconds in the background. Its traces can be read 4 to 7 seconds later |
+| What is slow? | Opening the first check-in. It saves 17 facts before the screen moves on: 34 seconds for the first 16 |
+
+**It found two mistakes that our stand-in had hidden.** Both are fixed, and the stand-in and the tests now behave like the real service.
+
+- Both adults opened the joint conversation under one session id. On Meko it belongs to the account that opened it, so Daniel's facts were refused. The run stopped at the first check-in and went on after the fix, without writing anything twice.
+- Two of the 15 traces came back without the step we read the `plan` from. Meko also keeps the plan at the top of the trace, and the app now reads it there. The question is missing in those two, so the panel leaves it out.
+
+Meko also writes notes of its own from every turn. Those in `household` hold nothing private. Those in the private rooms can carry a wrong year: the story happens in 2027, and one note says 2026. The plan never uses these notes.
 
 ## Run it on your own Meko accounts
 
-> **This spends a one-time allowance.** Meko Free does not refill. We count against the smaller published numbers: 500 turns, 5,000 `memory_add` and 500 searches per account. Counted on the stand-in, one full story uses 17 turns and 35 `memory_add` on the first account, 2 turns and 7 `memory_add` on the second. The records stay in Meko.
+> **This spends a one-time allowance.** Meko Free does not refill. We count against the smaller published numbers: 500 turns, 5,000 `memory_add` and 500 searches per account. One full story uses 17 turns and 35 `memory_add` on the first account, 2 turns and 7 `memory_add` on the second. The records stay in Meko.
 
 1. Create two Meko accounts, one per adult. In the first, create a datapack named exactly `household` and invite the second account as a **maintainer**. Leave each account's own `meko_default_datapack` as it is.
 2. Members of a shared datapack see each other's names and e-mail addresses. Choose the accounts with that in mind.
