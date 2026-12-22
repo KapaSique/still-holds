@@ -18,4 +18,13 @@ describe("choosing the Meko", () => {
     expect(await world.home.timeline()).toEqual([]);
     await world.db.close();
   });
+
+  it("offline means without Claude too, even with a key around", async () => {
+    const env = { ANTHROPIC_API_KEY: "made-up" };
+    for (const [offline, hasWriter] of [[true, false], [false, true]] as const) {
+      const world = await openWorld(env, "stand-in", { offline });
+      expect(world.hasWriter).toBe(hasWriter);
+      await world.db.close();
+    }
+  });
 });

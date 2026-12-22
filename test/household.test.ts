@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { Writer } from "../src/agents/claude.ts";
 import { Household, ShareError, type SessionReport } from "../src/household.ts";
 import { review as engineReview } from "../src/engine/engine.ts";
 import { MekoError, type MekoPort } from "../src/meko/port.ts";
@@ -49,7 +50,7 @@ describe.each([{ way: "the stub", wire: false }, { way: "the cloud adapter and M
     expect(reports.map((r) => r.summary)).toEqual([
       '$1,310 is left each month. It goes like this: $780 for "Pay extra on the credit card", $320 for "Build a 3-month buffer", $210 for "Put money toward the house".',
       '$1,219 is left each month. It goes like this: $70 for "Pay extra on the credit card", $1,140 for "Save for the baby\'s first costs". Later months leave $69 each.',
-      "If nothing changes, later months fall $1,431 short and the savings last 6 months. With the new advice, later months leave $274 each.",
+      "If nothing changes, later months fall $1,431 short and the savings run out within 6 months. If you follow \"Postpone childcare\", \"Halve flexible spending\" and \"Refinance the car loan\", later months leave $274 each.",
     ]);
   });
 
@@ -192,6 +193,27 @@ describe("sharing", () => {
     const { id, text } = income(s);
     await Promise.all([1, 2, 3].map(() => s.home.share(id, "Daniel", { text })));
     expect(s.meko.dump(s.packs.household).split(text)).toHaveLength(2);
+  });
+
+  it("money refused for one thing is named, not lost and not moved to another", async () => {
+    const s = await stage();
+    await play(s, 1);
+    await s.home.decide(1, "Maya", { kind: "card_extra", choice: "declined", reason: "Not this year." });
+    await s.home.openSession({ session: 2, date: "2027-02-10", title: "Nothing new", facts: [], learnings: [] });
+    const { summary, advice } = await s.home.review(2);
+    expect(advice.map((a) => [a.card.kind, a.card.verdict])).toContainEqual(["house", "holds"]);
+    expect(summary).toBe('$1,310 is left each month. It goes like this: $320 for "Build a 3-month buffer", $210 for "Put money toward the house". $780 stays free, because you said no to "Pay extra on the credit card".');
+  });
+
+  it("a change that ends says that nothing follows it", async () => {
+    const s = await january();
+    const writer: Writer = { explain: async () => new Map(), understand: async () => ({ reply: "Noted.", remember: [], cards: [
+      { text: "From May to July 2027 I earn $2,700 a month.", fact: { kind: "income", value: 2700, startsOn: "2027-05-01", endsOn: "2027-07-31", supersedes: "daniel_income" } },
+    ] }) };
+    await s.home.share(income(s).id, "Daniel", { text: "Plan on $2,800 a month from me." });
+    const again = new Household({ db: s.db, accounts: s.ports, writer });
+    const { cards } = await again.hear("Daniel", 1, "From May to July 2027 I earn $2,700 a month.");
+    expect(cards[0]!.recorded).toContain("After 31 July 2027: nothing, until someone shares what comes next");
   });
 
   it("a card approved after the review waits for the next session", async () => {

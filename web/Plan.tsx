@@ -105,7 +105,7 @@ function Clause({ advice: { card }, session, isFalling, decision, onDecided }: {
         {decision && <Text as="p" weight="semibold">{decision.decided_by} said {decision.choice === "declined" ? "no" : "yes"}: “{decision.reason}”</Text>}
       </VStack>}
       {isAnswering && onDecided
-        ? <Refusal session={session} kind={card.kind} onClose={() => setAnswering(false)} onDecided={onDecided} />
+        ? <Refusal session={session} kind={card.kind} mayReturn={card.premises.some((p) => p.role === "refusal")} onClose={() => setAnswering(false)} onDecided={onDecided} />
         : (
           <HStack gap={2}>
             <Button label={`Why? ${card.title}`} size="sm" href={linkTo({ page: "plan", session, why: card.kind })}>Why?</Button>
@@ -118,11 +118,11 @@ function Clause({ advice: { card }, session, isFalling, decision, onDecided }: {
   );
 }
 
-function Refusal({ session, kind, onClose, onDecided }: { session: number; kind: string; onClose: () => void; onDecided: (all: Decision[]) => void }) {
+function Refusal({ session, kind, mayReturn, onClose, onDecided }: { session: number; kind: string; mayReturn: boolean; onClose: () => void; onDecided: (all: Decision[]) => void }) {
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
   const keep = async () => {
-    if (!reason.trim()) return setError("Write a reason, so the plan knows when to ask you again.");
+    if (!reason.trim()) return setError("Write a reason. The plan keeps it next to your answer.");
     try {
       onDecided((await post<{ decisions: Decision[] }>(`/sessions/${session}/decide`, { kind, choice: "declined", reason })).decisions);
       onClose();
@@ -130,7 +130,7 @@ function Refusal({ session, kind, onClose, onDecided }: { session: number; kind:
   };
   return (
     <VStack gap={2} maxWidth={460}>
-      <TextInput label="Why not?" description="The plan keeps your reason and asks again only if the ground under it changes." placeholder={kind === "car_refi" ? "We don't want a longer debt." : undefined}
+      <TextInput label="Why not?" description={mayReturn ? "The plan keeps your reason and asks again only if later months run short." : "The plan keeps your reason and does not suggest this again."} placeholder={kind === "car_refi" ? "We don't want a longer debt." : undefined}
         value={reason} onChange={setReason} hasAutoFocus status={error ? { type: "error", message: error } : undefined} />
       <HStack gap={2}>
         <Button label="Keep this answer" size="sm" variant="primary" clickAction={keep} />

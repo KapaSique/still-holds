@@ -171,22 +171,24 @@ $$ select case p_op when '>=' then p_value >= p_threshold when '<' then p_value 
 
 -- Every fact known by p_session, replaced ones too. p_overlay adds, replaces ("supersedes")
 -- or removes ("removed": true) facts without writing anything; "what if" and cause-finding use it.
+-- "edit": true says that the old fact had been like this from the start, not that it changes one day.
 create or replace function known_facts(p_as_of date, p_session int, p_overlay jsonb default '[]')
-returns table (id text, kind text, person text, label text, value numeric, starts_on date, ends_on date, supersedes text, session int)
+returns table (id text, kind text, person text, label text, value numeric, starts_on date, ends_on date, supersedes text, session int, is_edit boolean)
 language sql stable as $$
   with overlay as (
     select e ->> 'id' as id, e ->> 'kind' as kind, e ->> 'person' as person, e ->> 'label' as label,
            (e ->> 'value')::numeric as value, (e ->> 'starts_on')::date as starts_on, (e ->> 'ends_on')::date as ends_on,
-           e ->> 'supersedes' as supersedes, coalesce((e ->> 'removed')::boolean, false) as removed
+           e ->> 'supersedes' as supersedes, coalesce((e ->> 'removed')::boolean, false) as removed,
+           coalesce((e ->> 'edit')::boolean, false) as is_edit
       from jsonb_array_elements(p_overlay) e
   )
   select f.id, f.kind, f.person, f.label,
          case when f.stale_after < p_as_of then null else f.value end,
-         f.starts_on, f.ends_on, f.supersedes, f.session
+         f.starts_on, f.ends_on, f.supersedes, f.session, false
     from fact f
    where f.session <= p_session and not exists (select 1 from overlay o where o.id = f.id)
   union all
-  select o.id, o.kind, o.person, o.label, o.value, o.starts_on, o.ends_on, o.supersedes, p_session + 1
+  select o.id, o.kind, o.person, o.label, o.value, o.starts_on, o.ends_on, o.supersedes, p_session + 1, o.is_edit
     from overlay o
    where not exists (select 1 from overlay r where r.id = o.id and r.removed)
 $$;
@@ -211,20 +213,21 @@ language sql stable as $$
   with recursive known as materialized (
     select * from known_facts(p_as_of, p_session, p_overlay)
   ), back as (
-    select newer.starts_on as next_on, old.*
+    select newer.starts_on as next_on, newer.is_edit as is_skipped, old.*
       from known newer join known old on old.id = newer.supersedes
      where newer.starts_on > p_as_of and not exists (select 1 from known k where k.supersedes = newer.id)
     union all
-    select back.next_on, old.* from back join known old on old.id = back.supersedes where back.starts_on > p_as_of
+    select back.next_on, false, old.* from back join known old on old.id = back.supersedes where back.starts_on > p_as_of or back.is_skipped
   )
   select id, kind, person, label, value, starts_on,
-         -- a month split between the two belongs to the old income, or to the new cost
+         -- a month split between the two belongs to the old income, or to the new cost; two leaves both touch it
          least(ends_on, case when kind in ('income', 'benefit')
                              then (date_trunc('month', (next_on - 1)::timestamp) + interval '1 month')::date - 1
+                             when kind = 'leave' then next_on - 1
                              else date_trunc('month', next_on::timestamp)::date - 1 end),
          session
     from back
-   where coalesce(starts_on, p_as_of) <= p_as_of
+   where coalesce(starts_on, p_as_of) <= p_as_of and not is_skipped
 $$;
 
 -- Every measured value the advice depends on. NULL means "we don't know", never zero.
@@ -237,7 +240,10 @@ language sql stable as $$
     select * from f where kind in ('income', 'benefit', 'leave', 'essential', 'flexible', 'commitment', 'debt_min')
     union all
     select * from outgoing_facts(p_as_of, p_session, p_overlay)
-     where kind in ('income', 'benefit', 'essential', 'flexible', 'commitment', 'debt_min')
+     where kind in ('income', 'benefit', 'leave', 'essential', 'flexible', 'commitment', 'debt_min')
+  ), total as (
+    -- one unknown part makes the whole sum unknown; "sum" alone would skip it
+    select kind, label, case when count(*) = count(value) then sum(value) end as value, array_agg(id) as ids from f group by kind, label
   ), start as (
     select (date_trunc('month', p_as_of::timestamp) + interval '1 month')::date as next_m
   ), span as (
@@ -252,10 +258,10 @@ language sql stable as $$
   ), line as (
     -- Money in counts only for full months, money out for any part of a month.
     select m, id,
-           case when kind = 'income' then value * coalesce(
-                  (select min(l.value) / 100 from flow_fact l
+           case when kind = 'income' then value *
+                  (select case when count(*) = 0 then 1 when count(*) = count(l.value) then min(l.value) / 100 end from flow_fact l
                     where l.kind = 'leave' and l.person = x.person
-                      and coalesce(l.starts_on, m) < next and coalesce(l.ends_on, m) >= m), 1)
+                      and coalesce(l.starts_on, m) < next and coalesce(l.ends_on, m) >= m)
                 when kind = 'benefit' then value
                 else -value end as amount
       from month cross join flow_fact x
@@ -286,22 +292,30 @@ language sql stable as $$
   ), cash as (
     select case when bool_or(value is null) then null else coalesce(sum(value), 0) end as amount, array_agg(id) as ids
       from f where kind = 'balance'
+  ), cost as (
+    select id, label, value, starts_on, sum(value) over w as so_far, bool_or(value is null) over w as is_open
+      from f where kind = 'one_off' and value is distinct from 0
+    window w as (partition by label order by starts_on, id)
   ), dated as (
-    -- one dated goal: its cost plus the months of leave the family cannot cover, minus what is saved
-    select g.id, g.label, g.value as cost, g.starts_on as due_on,
-           date_trunc('month', g.starts_on::timestamp)::date as due_m,
-           (select sum(p.value) from f p where p.kind = 'paid' and p.label = g.label) as paid,
-           coalesce((select sum(b.value) from f b where b.kind = 'balance' and b.label = g.label), 0) as saved
-      from f g where g.kind = 'one_off' and g.value > 0
-     order by g.starts_on limit 1
+    -- one dated goal, the earliest that is not paid yet; payments under its label go to the earliest cost first
+    select * from (
+      select c.id, c.starts_on as due_on, date_trunc('month', c.starts_on::timestamp)::date as due_m,
+             case when p.kind is null then c.value
+                  when p.value is not null and not c.is_open then greatest(0, least(c.value, c.so_far - p.value)) end as to_pay,
+             case when b.kind is null then 0 else b.value end as saved
+        from cost c
+        left join total p on p.kind = 'paid' and p.label = c.label
+        left join total b on b.kind = 'balance' and b.label = c.label) each_cost
+     order by coalesce(to_pay = 0, false), due_on, id limit 1
   ), dated_left as (
-    select d.id, d.label, d.due_m,
-           case when d.paid >= d.cost then 0
-                when d.due_on < p_as_of then null
-                else greatest(0, d.cost - d.saved + coalesce(
-                       (select sum(-flow.amount) from flow, span
-                         where flow.m >= d.due_m and flow.m < steady_m and flow.amount < 0), 0)) end as amount
-      from dated d
+    -- what is still to pay, plus the months of leave the family cannot cover, minus what is saved
+    select d.id, d.due_m,
+           case when d.to_pay = 0 then 0
+                when d.due_on is null or d.due_on < p_as_of then null
+                when d.to_pay - d.saved + short.amount is not null then greatest(0, d.to_pay - d.saved + short.amount) end as amount
+      from dated d cross join lateral (
+        select case when count(*) = count(flow.amount) then coalesce(sum(-flow.amount) filter (where flow.amount < 0), 0) end as amount
+          from flow, span where flow.m >= d.due_m and flow.m < steady_m) short
   ), dated_month as (
     select case when not exists (select 1 from dated_left) then 0
                 else (select ceil(amount / greatest(1,
@@ -309,14 +323,17 @@ language sql stable as $$
                         + extract(month from due_m) - extract(month from next_m)) / 10) * 10
                         from dated_left, span) end as amount
   ), before_steady as (
-    select flow.m, cash.amount + sum(flow.amount) over (order by flow.m) as cash_left,
-           row_number() over (order by flow.m) as n
+    -- from the first unknown month on, nobody knows what is left
+    select case when not bool_or(flow.amount is null) over w then cash.amount + sum(flow.amount) over w end as cash_left,
+           row_number() over w as n
       from flow, cash, span where flow.m < steady_m
+    window w as (order by flow.m)
   ), runway as (
     -- the first month, counted from next month, in which the cash is gone
     select case
              when (select min(n) from before_steady where cash_left < 0) is not null
                then (select min(n) from before_steady where cash_left < 0)
+             when exists (select 1 from before_steady where cash_left is null) then null
              when steady.amount < 0
                then coalesce((select max(n) from before_steady), 0) + 1
                     + floor(coalesce((select cash_left from before_steady order by n desc limit 1), cash.amount) / -steady.amount)
@@ -336,30 +353,25 @@ language sql stable as $$
   union all select 'dated_left', coalesce(d.amount, case when d.id is null then 0 end),
                    case when d.id is not null then array[d.id] end from (select 1) one left join dated_left d on true
   union all select 'dated_goal', (select count(*) from dated_left), (select array_agg(id) from dated_left)
-  union all select 'buffer_months', trunc((select sum(value) from f where kind = 'balance' and label = 'buffer') / nullif(amount, 0), 2),
-                   ids || (select array_agg(id) from f where kind = 'balance' and label = 'buffer') from needs
+  union all select 'buffer_months', trunc(b.value / nullif(needs.amount, 0), 2), needs.ids || b.ids
+              from needs left join total b on b.kind = 'balance' and b.label = 'buffer'
   union all select 'buffer_target_3m', amount * 3, ids from needs
   union all select 'buffer_target_6m', amount * 6, ids from needs
-  union all select 'house_left',
-                   (select sum(value) from f where kind = 'goal' and label = 'house') - (select sum(value) from f where kind = 'balance' and label = 'house'),
-                   (select array_agg(id) from f where label = 'house')
-  union all select 'trip_ahead', (select count(*) from f where kind = 'goal' and label = 'trip' and starts_on > p_as_of),
-                   (select array_agg(id) from f where label = 'trip')
-  union all select 'trip_cost', (select sum(value) from f where kind = 'goal' and label = 'trip'),
-                   (select array_agg(id) from f where label = 'trip')
-  union all select 'flexible', (select sum(value) from f where kind = 'flexible'), (select array_agg(id) from f where kind = 'flexible')
-  union all select 'card_apr', (select max(value) from f where kind = 'debt_apr' and label = 'card'),
-                   (select array_agg(id) from f where kind = 'debt_apr' and label = 'card')
-  union all select 'card_balance', (select sum(value) from f where kind = 'debt_balance' and label = 'card'),
-                   (select array_agg(id) from f where kind = 'debt_balance' and label = 'card')
-  union all select 'car_payment', (select sum(value) from f where kind = 'quote' and label = 'car'),
-                   (select array_agg(id) from f where kind = 'quote' and label = 'car')
-  union all select 'car_saving',
-                   coalesce((select sum(value) from f where kind = 'debt_min' and label = 'car')
-                          - (select sum(value) from f where kind = 'quote' and label = 'car'), 0),
-                   (select array_agg(id) from f where kind in ('quote', 'debt_min') and label = 'car')
-  union all select 'childcare_cost', coalesce(sum(value), 0), array_agg(id) from f where kind = 'essential' and label = 'childcare'
-  union all select 'childcare_planned', count(*) filter (where value > 0), array_agg(id) from f where kind = 'essential' and label = 'childcare'
+  union all select 'house_left', g.value - b.value, g.ids || b.ids
+              from (select 1) one left join total g on g.kind = 'goal' and g.label = 'house' left join total b on b.kind = 'balance' and b.label = 'house'
+  union all select 'trip_ahead', least(count(*) filter (where starts_on > p_as_of), 1), array_agg(id) from f where kind = 'goal' and label = 'trip'
+  union all select 'trip_cost', g.value, g.ids from (select 1) one left join total g on g.kind = 'goal' and g.label = 'trip'
+  union all select 'flexible', case when count(*) = count(value) then sum(value) end, array_agg(id) from f where kind = 'flexible'
+  union all select 'card_apr', case when count(*) = count(value) then max(value) end, array_agg(id) from f where kind = 'debt_apr' and label = 'card'
+  union all select 'card_balance', c.value, c.ids from (select 1) one left join total c on c.kind = 'debt_balance' and c.label = 'card'
+  union all select 'car_payment', q.value, q.ids from (select 1) one left join total q on q.kind = 'quote' and q.label = 'car'
+  -- without a loan or an offer there is nothing to free; with an outdated offer nobody knows
+  union all select 'car_saving', case when q.kind is null or d.kind is null then 0 else d.value - q.value end, q.ids || d.ids
+              from (select 1) one left join total q on q.kind = 'quote' and q.label = 'car' left join total d on d.kind = 'debt_min' and d.label = 'car'
+  -- $0 is how "not now" is written down; an unknown price is still a plan
+  union all select 'childcare_cost', case when c.kind is null then 0 else c.value end, c.ids
+              from (select 1) one left join total c on c.kind = 'essential' and c.label = 'childcare'
+  union all select 'childcare_planned', least(count(*) filter (where value is distinct from 0), 1), array_agg(id) from f where kind = 'essential' and label = 'childcare'
   union all select 'dependents', children, child_ids from people
   union all select 'earners', earners, income_ids from people
   union all select 'adult_at_home', adults - earners, income_ids from people
@@ -409,9 +421,11 @@ language sql stable as $$
     -- free money: 60% to expensive debt, 25% to the buffer, the rest to the house; a dated goal comes first
     select v.*,
            case when not s.card_on then 0 when s.card_on then lower_of(floor10(case when dated > 0 then room when dated = 0 then surplus * 0.60 end), card) end as card_extra,
-           case when not s.buffer_on or dated > 0 then 0 when dated = 0 then floor10(surplus * 0.25) end as buffer
-      from v, (select (select reason and done is not true from state where state.kind = 'card_extra') as card_on,
-                      bool_or(state.kind in ('buffer_3m', 'buffer_6m') and reason and done is not true) as buffer_on from state) s
+           case when not s.buffer_on or dated > 0 then 0 when s.buffer_on and dated = 0 then floor10(surplus * 0.25) end as buffer
+      from v, (select bool_or(is_on) filter (where kind = 'card_extra') as card_on,
+                      case when bool_or(is_on) filter (where kind like 'buffer%') then true
+                           when bool_or(is_on is null) filter (where kind like 'buffer%') then null else false end as buffer_on
+                 from (select state.kind, reason and not case when has_done then done else false end as is_on from state) x) s
   )
   select s.kind, case when s.has_done then s.done else false end, s.reason, s.refusal,
          case s.kind
@@ -460,15 +474,16 @@ language sql stable as $$
   ), judged as (
     select n.*, l.status, l.amount as was,
            case
-             when l.status = 'active' then case
+             when l.status = 'active' and l.amount is not null then case
                when n.done then 'done'
                when n.reason is null or n.done is null then 'needs_answer'
                when not n.reason then 'no_longer_holds'
                when n.amount is null then 'needs_answer'
                when abs(n.amount - l.amount) >= 10 then 'holds_new_amount'
                else 'holds' end
-             when n.done is distinct from false or n.reason is distinct from true or n.amount is null then null
-             when l.status = 'declined' then case when n.refusal = false then 'reopened' end
+             when n.done or n.reason is distinct from true then null
+             when l.status = 'declined' then case when n.refusal = false and n.done is not null and n.amount is not null then 'reopened' end
+             when n.done is null or n.amount is null then 'needs_answer'
              else 'new'
            end as verdict
       from now n left join latest l on l.kind = n.kind
@@ -594,14 +609,17 @@ drop function if exists advice_effect(date, int, text[]);
 create or replace function advice_effect(p_as_of date, p_session int, p_kinds text[], p_overlay jsonb default '[]') returns jsonb
 language sql stable as $$
   select coalesce(jsonb_agg(jsonb_build_object(
-           'id', 'advice:' || f.id, 'supersedes', f.id, 'kind', f.kind, 'person', f.person, 'label', f.label,
-           'starts_on', f.starts_on, 'ends_on', f.ends_on, 'value', e.amount)), '[]')
-    from live_facts(p_as_of, p_session, p_overlay) f
-    join (select x.kind, case when x.kind = 'childcare_delay' then 0 else x.amount end as amount
-            from evaluate(p_as_of, p_session, p_overlay) x where x.kind = any (p_kinds)) e
-      on (e.kind = 'childcare_delay' and f.kind = 'essential' and f.label = 'childcare')
-      or (e.kind = 'flex_cut' and f.kind = 'flexible')
-      or (e.kind = 'car_refi' and f.kind = 'debt_min' and f.label = 'car')
+           'id', 'advice:' || t.id, 'supersedes', t.id, 'kind', t.kind, 'person', t.person, 'label', t.label,
+           'starts_on', t.starts_on, 'ends_on', t.ends_on, 'edit', true,
+           -- an amount for several facts is split between them as they stand now
+           'value', case when t.advice = 'childcare_delay' or t.total = 0 then 0 else round(t.amount * t.value / t.total, 2) end)), '[]')
+    from (select f.*, e.kind as advice, e.amount, sum(f.value) over (partition by e.kind) as total
+            from live_facts(p_as_of, p_session, p_overlay) f
+            join evaluate(p_as_of, p_session, p_overlay) e
+              on e.kind = any (p_kinds)
+             and ((e.kind = 'childcare_delay' and f.kind = 'essential' and f.label = 'childcare')
+               or (e.kind = 'flex_cut' and f.kind = 'flexible')
+               or (e.kind = 'car_refi' and f.kind = 'debt_min' and f.label = 'car'))) t
 $$;
 
 -- Everything the "Why?" panel shows for one verdict, read from stored facts only.

@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { HOUSEHOLD, PRIVATE } from "../src/household.ts";
 import { connectCloud } from "../src/meko/cloud.ts";
-import { type Datapack, type MekoPort, Meter } from "../src/meko/port.ts";
+import { type Datapack, explainFailure, type MekoPort, Meter } from "../src/meko/port.ts";
 
 /** What is wrong with the two accounts, in the words of somebody who has to fix it. Empty when nothing is. */
 export async function problems(accounts: Record<"Maya" | "Daniel", MekoPort>): Promise<string[]> {
@@ -30,14 +30,18 @@ export async function problems(accounts: Record<"Maya" | "Daniel", MekoPort>): P
   return found;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+async function check(): Promise<string[]> {
   const env = new URL("../.env", import.meta.url);
   if (existsSync(env)) process.loadEnvFile(env);
   const { MEKO_KEY_MAYA, MEKO_KEY_DANIEL } = process.env;
-  if (!MEKO_KEY_MAYA || !MEKO_KEY_DANIEL) throw new Error("Put MEKO_KEY_MAYA and MEKO_KEY_DANIEL in .env first.");
-  if (MEKO_KEY_MAYA === MEKO_KEY_DANIEL) throw new Error("Both keys are the same. The app needs two accounts.");
+  if (!MEKO_KEY_MAYA || !MEKO_KEY_DANIEL) return ["Put MEKO_KEY_MAYA and MEKO_KEY_DANIEL in .env first."];
+  if (MEKO_KEY_MAYA === MEKO_KEY_DANIEL) return ["Both keys are the same. The app needs two accounts."];
   const account = (key: string) => connectCloud({ key, meter: new Meter() });
-  const found = await problems({ Maya: account(MEKO_KEY_MAYA), Daniel: account(MEKO_KEY_DANIEL) });
+  return problems({ Maya: account(MEKO_KEY_MAYA), Daniel: account(MEKO_KEY_DANIEL) });
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  const found = await check().catch((error: unknown) => [`The accounts could not be read: ${explainFailure(error)}.`]);
   console.log(found.length === 0 ? "Both accounts are ready. Nothing was spent." : found.join("\n"));
   if (found.length > 0) process.exitCode = 1;
 }

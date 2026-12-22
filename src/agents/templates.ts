@@ -138,6 +138,8 @@ export interface MoneyBrief {
   monthsUntilEmpty: number | null;
   /** Monthly money the plan gives out, by advice title. */
   shares: { title: string; amount: number }[];
+  /** Shares the family said no to. The money is not moved to anything else. */
+  refused: { title: string; amount: number }[];
   /** Where each piece of new advice brings the month, in order. */
   path: { title: string; steadySurplus: number }[];
 }
@@ -147,9 +149,11 @@ export function summaryFor(m: MoneyBrief): string {
   if (m.steadySurplus >= 0) {
     const shares = m.shares.map((s) => `${usd(s.amount)} for "${s.title}"`);
     return join(left(m.surplus), shares.length > 0 && `It goes like this: ${shares.join(", ")}`,
+      ...m.refused.map((r) => `${usd(r.amount)} stays free, because you said no to "${r.title}"`),
       m.steadySurplus !== m.surplus && later(m.steadySurplus));
   }
   const end = m.path.at(-1);
-  return join(`If nothing changes, ${later(m.steadySurplus)}${m.monthsUntilEmpty === null ? "" : ` and the savings last ${count(m.monthsUntilEmpty, "month", "months")}`}`,
-    end && `With the new advice, ${later(end.steadySurplus)}`);
+  const steps = m.path.map((p) => `"${p.title}"`);
+  return join(`If nothing changes, ${later(m.steadySurplus)}${m.monthsUntilEmpty === null ? "" : ` and the savings run out within ${count(m.monthsUntilEmpty, "month", "months")}`}`,
+    end && `If you follow ${steps.length > 1 ? `${steps.slice(0, -1).join(", ")} and ${steps.at(-1)}` : steps[0]}, ${later(end.steadySurplus)}`);
 }

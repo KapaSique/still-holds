@@ -224,7 +224,7 @@ export function createApi(first: World, restart?: () => Promise<World>) {
 
   api.post("/what-if", async (c) => {
     const { changes, follow } = await read(c, z.object({
-      changes: z.array(z.object({ id: z.string().max(80), value: money.optional(), startsOn: day.optional(), endsOn: day.optional() })).max(30),
+      changes: z.array(z.object({ id: z.string().max(80), value: money.optional(), startsOn: day.optional(), endsOn: day.nullable().optional() })).max(30),
       follow: z.array(z.string().max(40)).max(11),
     }));
     try {

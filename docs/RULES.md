@@ -9,8 +9,9 @@ Every number and every verdict comes from one file, [`src/engine/schema.sql`](..
 A fact is one approved sentence plus what it records: a kind, an amount, sometimes a start and an end date, and the check-in at which the family learned it.
 
 - Facts are never edited. A newer fact may **replace** an older one; then only the newer one counts.
-- One exception: "from May I earn less", said in March, leaves April alone. Income or a cost that is already running keeps running until its replacement starts. If the change comes in the middle of a month, that month belongs to the old income, or to the new cost. A fact that had not started yet is simply moved.
-- A balance from a statement has a "stale after" date. After that date its value is **unknown**. Unknown is never treated as zero.
+- One exception: "from May I earn less", said in March, leaves April alone. Income, a leave or a cost that is already running keeps running until its replacement starts. If the change comes in the middle of a month, that month belongs to the old income, or to the new cost; of two leaves that touch one month, the lower percentage counts. A fact that had not started yet is simply moved.
+- A replacement that ends brings nothing back: after "from May to July I earn $2,700" there is no income in August until somebody shares one. The card says so before it is approved.
+- A balance from a statement has a "stale after" date. After that date its value is **unknown**. So is an amount, a percentage or a deadline nobody has stated. Unknown is never treated as zero: whatever is calculated from it is unknown too.
 - A leave carries a percentage: the share of the person's income that keeps coming.
 
 ## What is measured
@@ -24,8 +25,9 @@ A fact is one approved sentence plus what it records: a kind, an amount, sometim
 |---|---|
 | Next month | One month's money in the calendar month after the check-in. |
 | Later months | One month's money in the first month after every change to income, benefits, leave or costs that is already known: each of their start dates has been reached by the first of that month, and each of their end dates is in an earlier month. Never earlier than next month. |
-| Dated need | For a one-off cost with a deadline (the earliest one, if there are several). Take the cost, subtract what its own fund already holds, and add the shortfall of every month from the deadline's month up to, not including, the "later months" month in which money runs short. Divide by the months between next month and the deadline's month (May to September is 4), at least 1, and round **up** to $10. It is $0 when there is no such cost or it is paid, and unknown when the deadline has passed and nobody confirmed the payment. |
+| Dated need | For a one-off cost with a deadline: the earliest one that is not paid yet, if there are several. Payments and a fund belong to a cost by its label, and payments go to the earliest cost first. Take what is still to pay, subtract what its own fund already holds, and add the shortfall of every month from the deadline's month up to, not including, the "later months" month in which money runs short. Divide by the months between next month and the deadline's month (May to September is 4), at least 1, and round **up** to $10. It is $0 when there is no such cost or it is paid, and unknown when the deadline has passed and nobody confirmed the payment. |
 | Room | Next month minus the dated need. |
+| Savings run out within | All balances together, moved month by month: the number of the first month, next month being 1, that would leave them below zero. |
 | Buffer in months | The emergency buffer divided by the essentials, commitments and minimum payments of one later month. |
 | Children | Children the family has told the plan about, expected ones too. |
 | Earners | Adults who have an income in the "later months" month. A benefit is not an income. |
@@ -47,7 +49,7 @@ A fact is one approved sentence plus what it records: a kind, an amount, sometim
 | `childcare_delay` Postpone childcare | childcare is planned and an adult is at home | – | its cost |
 | `car_refi` Refinance the car loan | the new payment is lower than today's | – | the new payment |
 
-Every share of next month or of the room, the house's included, is rounded **down** to $10 and never goes below $0. The card and buffer shares count only while that advice holds and is not done. An amount that depends on something unknown is unknown. When several conditions must hold, one that is false decides, even if another is unknown.
+Every share of next month or of the room, the house's included, is rounded **down** to $10 and never goes below $0. The card and buffer shares count only while that advice holds and is not done. A share the family declined still counts here: that money stays free and is not passed on to the house. An amount that depends on something unknown is unknown. When several conditions must hold, one that is false decides, even if another is unknown.
 
 ## The verdict
 
@@ -59,9 +61,9 @@ Advice the family follows is judged in this order:
 4. **Holds, new amount**: the amount moved by $10 or more.
 5. **Holds**: everything else.
 
-Advice that is not being followed appears as **new** when its reason holds and its goal is known not to be reached. Advice that was done or stopped holding is no longer followed, and may come back as new later.
+Advice that is not being followed appears as **new** when its reason holds and its goal is known not to be reached. If its reason holds but its goal or amount depends on something unknown, it **needs an answer** first. Advice that was done or stopped holding is no longer followed, and may come back as new later.
 
-Advice the family **declined** stays silent. The refusal has a ground of its own: for the car loan it is "later months ≥ $0". When that ground breaks and the advice makes sense, it comes back as **open again**, with the family's own reason next to it.
+Advice the family **declined** stays silent. For one of them, the car loan, the refusal has a ground of its own: "later months ≥ $0". When that ground breaks and the advice makes sense, it comes back as **open again**, with the family's own reason next to it. The other ten have no such ground today, so a "no" to them is final.
 
 Accepting advice changes no fact. If it did, advice that repaired a problem would remove its own reason at the next check-in.
 

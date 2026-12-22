@@ -1,8 +1,10 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Api, createApi, type World } from "../src/api.ts";
+import type { Fact } from "../src/engine/types.ts";
 import { ShareError } from "../src/household.ts";
 import { LINES } from "../src/story/private.ts";
+import { SESSIONS } from "../src/story/sessions.ts";
 import { stage, type Stage } from "./play.ts";
 
 afterEach(() => vi.restoreAllMocks());
@@ -85,6 +87,10 @@ describe("what each adult has shared", () => {
     const offered = (await cards(s.daniel)).find((c) => c.from === "learning")!;
     expect(await cards(s.maya)).toContainEqual(expect.objectContaining({ id: offered.id, status: "proposed" }));
     const text = (offered as unknown as { text: string }).text;
+    // the family will read "Your spending shows", so neither the words nor the number may be anybody's own
+    for (const changed of [{ text: "Groceries really run $1,400 a month.", value: 1400 }, { text, value: 1400 }, { text: `${text} So there.` }]) {
+      expect((await s.call("POST", `/room/cards/${offered.id}/share`, s.daniel, changed)).status, JSON.stringify(changed)).toBe(409);
+    }
     expect((await s.call("POST", `/room/cards/${offered.id}/share`, s.daniel, { text })).status).toBe(200);
     expect(await cards(s.daniel)).toContainEqual(expect.objectContaining({ id: offered.id, status: "shared" }));
     expect((await cards(s.maya)).map((c) => c.id)).not.toContain(offered.id);
@@ -333,6 +339,33 @@ describe("what if", () => {
     expect(both.after.surplus).toBe(extended.after.surplus);
     // other changes leave the benefit where it was
     for (const change of [{ id: "daniel_contract_ends", value: 2900 }, { id: "maya_salary", endsOn: "2027-12-31" }, { id: "rent", value: 1 }]) expect((await ask(change)).moved, change.id).toEqual([]);
+  });
+
+  it("a contract that does not end brings back the advice that fell with it, and the benefit never starts", async () => {
+    const s = await serve();
+    await s.call("POST", "/story", s.maya, { through: 3 });
+    const { body } = await s.call("POST", "/what-if", s.maya, { changes: [{ id: "daniel_contract_ends", endsOn: null }], follow: [] });
+    expect(body.moved).toEqual([{ id: "daniel_benefit", startsOn: null, endsOn: null }]);
+    // $2,800 in every month, no $1,300 benefit
+    expect(body.after).toMatchObject({ steady_surplus: -1431 + 2800 - 1300, months_until_empty: null });
+    const by = Object.fromEntries(body.verdicts.map((v: any) => [v.kind, v]));
+    for (const kind of ["flex_cut", "childcare_delay"]) expect(by[kind], kind).toMatchObject({ verdict: "no_longer_holds", causes: ["daniel_contract_ends"] });
+    for (const kind of ["flex_cap", "childcare_slot"]) expect(by[kind], kind).toMatchObject({ verdict: "new", causes: ["daniel_contract_ends"] });
+  });
+
+  it("an imagined later start replaces a benefit that already runs, and does not run beside the pay", async () => {
+    const { home, db } = await stage();
+    const fact = (f: object) => ({ sharedBy: "statement", wording: "test", ...f }) as Fact;
+    await home.openSession({ session: 1, date: "2027-01-10", title: "First", facts: SESSIONS[0]!.facts, learnings: [] });
+    await home.review(1);
+    await home.openSession({ session: 2, date: "2027-04-12", title: "Later", learnings: [], facts: [
+      fact({ id: "ended", kind: "income", person: "Daniel", value: 2800, endsOn: "2027-03-31", supersedes: "daniel_income" }),
+      fact({ id: "benefit", kind: "benefit", person: "Daniel", value: 1300, startsOn: "2027-04-01" }),
+    ] });
+    await home.review(2);
+    const { now, after } = await home.whatIf([{ id: "ended", endsOn: "2027-09-30" }], []);
+    expect([now.surplus, after.surplus]).toEqual([1310 - 2800 + 1300, 1310]);
+    await db.close();
   });
 
   it("refuses what it cannot calculate", async () => {

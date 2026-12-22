@@ -50,6 +50,8 @@ function recorded(fact: Fact, { known, besides = [] }: Pick<CardContext, "known"
     fact.startsOn && `From: ${longDate(fact.startsOn)}`,
     fact.endsOn && `Until: ${longDate(fact.endsOn)}`,
     known && `Replaces: "${known.wording}"`,
+    // "from May to July I earn less" does not bring the old pay back in August; better to say so before anybody approves
+    known && fact.startsOn && fact.endsOn && `After ${longDate(fact.endsOn)}: nothing, until someone shares what comes next`,
     ...(known ? [] : besides.map((wording) => `In addition to: "${wording}"`)),
     headline && `Headline: ${headline}`,
   ].filter((line): line is string => Boolean(line));

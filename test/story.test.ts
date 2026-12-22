@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Db, openDb } from "../src/engine/db.ts";
-import { applyEvent, decide, review, whatIf, why } from "../src/engine/engine.ts";
+import { applyEvent, decide, review, toOverlay, whatIf, why } from "../src/engine/engine.ts";
 import type { Verdict } from "../src/engine/types.ts";
 import { DECLINED_REFINANCE, SESSIONS } from "../src/story/sessions.ts";
 
@@ -123,10 +123,10 @@ describe("repeats and what-ifs", () => {
 
   it("a what-if answers without writing", async () => {
     const before = await rowCounts();
-    const verdicts = await whatIf(db, october.date, 3, [{
+    const verdicts = await whatIf(db, october.date, 3, toOverlay([{
       id: "new_job", kind: "income", person: "Daniel", value: 3000, startsOn: "2027-11-01",
       supersedes: "daniel_contract_ends", sharedBy: "Daniel", wording: "What if I find a job at $3,000 from November?",
-    }]);
+    }]));
     const byKind = Object.fromEntries(verdicts.map((v) => [v.kind, v.verdict]));
     expect(byKind).toMatchObject({ flex_cut: "no_longer_holds", childcare_delay: "no_longer_holds", flex_cap: "new", childcare_slot: "new" });
     expect(await rowCounts()).toEqual(before);

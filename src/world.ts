@@ -19,8 +19,9 @@ export function modeFrom(env: NodeJS.ProcessEnv, forceStandIn = false): World["m
   return keys === 2 ? "cloud" : "stand-in";
 }
 
-export async function openWorld(env: NodeJS.ProcessEnv, mode: World["mode"]): Promise<World> {
-  const writer = writerFromEnv(env);
+/** `offline` leaves out Claude too, whatever keys are around. */
+export async function openWorld(env: NodeJS.ProcessEnv, mode: World["mode"], { offline = false } = {}): Promise<World> {
+  const writer = offline ? null : writerFromEnv(env);
   // The stand-in forgets everything on exit, so its plan must not outlive it either.
   const db = await openDb(env.DATABASE_URL || (mode === "cloud" ? inData("household") : undefined));
   const accounts = mode === "cloud" ? realAccounts(env) : standInAccounts();

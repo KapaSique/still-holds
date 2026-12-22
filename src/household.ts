@@ -5,7 +5,7 @@ import type { Writer } from "./agents/claude.ts";
 import { type Agent, agentFor, type Note, planOf, reasoningOf, SUMMARY, writeNotes } from "./agents/specialists.ts";
 import { type MoneyBrief, noteFor, toBrief } from "./agents/templates.ts";
 import type { Db } from "./engine/db.ts";
-import { addFact, adviceEffect, applyEvent, decide, type LiveFact, liveFacts, metrics, type Proof, proof, review, toOverlay, whatIf, why } from "./engine/engine.ts";
+import { addFact, adviceEffect, applyEvent, decide, type LiveFact, liveFacts, metrics, type Proof, proof, review, asEdits, whatIf, why } from "./engine/engine.ts";
 import type { Fact, FamilyDecision, Saving, VerdictName, WhyCard } from "./engine/types.ts";
 import { type At, explainFailure, MekoError, type MekoPort, type Trace } from "./meko/port.ts";
 import type { Opening } from "./story/private.ts";
@@ -79,8 +79,8 @@ export interface PlanFile {
   message: string | null;
 }
 
-/** A temporary change to one shared fact. */
-export interface Change { id: string; value?: number; startsOn?: string; endsOn?: string }
+/** A temporary change to one shared fact. `endsOn: null` takes its end away. */
+export interface Change { id: string; value?: number; startsOn?: string; endsOn?: string | null }
 
 export interface WhatIfVerdict extends Saving {
   kind: string;
@@ -99,8 +99,8 @@ export interface WhatIf {
   verdicts: WhatIfVerdict[];
   /** Advice that would change the month if the family followed it. */
   offers: { kind: string; title: string }[];
-  /** Benefits that wait for a contract the person moved, and when they would run in this draft. */
-  moved: { id: string; startsOn: string; endsOn: string | null }[];
+  /** Benefits that wait for a contract the person moved, and when they would run in this draft. No start: never. */
+  moved: { id: string; startsOn: string | null; endsOn: string | null }[];
 }
 
 const DAY = 86_400_000;
@@ -108,23 +108,30 @@ const plusDays = (iso: string, days: number) => new Date(Date.parse(iso) + days 
 
 /**
  * Pay and the benefit that follows it never run together: when a contract's end moves, a benefit of the
- * same person that starts after it moves by as many days. `because` names the contract behind each move.
+ * same person that starts after it moves by as many days, and never starts when the contract no longer
+ * ends. `because` names the contract behind each move.
  */
-function withBenefits(changes: Change[], live: Map<string, LiveFact>): { all: Change[]; because: Map<string, string> } {
+function withBenefits(changes: Change[], live: Map<string, LiveFact>): { all: Change[]; never: Set<string>; because: Map<string, string> } {
   const all = new Map(changes.map((c) => [c.id, c]));
+  const never = new Set<string>();
   const because = new Map<string, string>();
   for (const { id, endsOn } of changes) {
     const pay = live.get(id);
-    if (pay?.kind !== "income" || !pay.ends_on || !endsOn || endsOn === pay.ends_on) continue;
-    const days = (Date.parse(endsOn) - Date.parse(pay.ends_on)) / DAY;
+    if (pay?.kind !== "income" || !pay.ends_on || endsOn === undefined || endsOn === pay.ends_on) continue;
+    const days = endsOn === null ? null : (Date.parse(endsOn) - Date.parse(pay.ends_on)) / DAY;
     for (const b of live.values()) {
       if (b.kind !== "benefit" || b.person !== pay.person || !b.starts_on || b.starts_on <= pay.ends_on) continue;
+      because.set(b.id, id);
+      if (days === null) {
+        never.add(b.id);
+        all.delete(b.id);
+        continue;
+      }
       // a date the person chose for the benefit itself wins
       all.set(b.id, { startsOn: plusDays(b.starts_on, days), ...(b.ends_on ? { endsOn: plusDays(b.ends_on, days) } : {}), ...all.get(b.id), id: b.id });
-      because.set(b.id, id);
     }
   }
-  return { all: [...all.values()], because };
+  return { all: [...all.values()], never, because };
 }
 
 /** Facts a person can imagine differently. Balances and rates come from statements. */
@@ -238,6 +245,10 @@ export class Household {
       if (card.status === "declined") throw new ShareError(card.from === "learning" ? "This was declined, so the plan leaves it out." : "You kept this private. Tell your assistant again if you changed your mind.");
       const text = approved.text.trim();
       if (!text) throw new ShareError("Write the sentence the family should see.");
+      // the family reads "Your spending shows": nobody's own words or numbers may stand behind that
+      if (card.from === "learning" && (text !== card.text || (approved.value ?? card.fact.value) !== card.fact.value)) {
+        throw new ShareError("This was measured from your spending, so it can only be shared as it is. Tell your assistant if you plan on another amount.");
+      }
       const fact: Fact = { ...card.fact, value: approved.value ?? card.fact.value, wording: text };
       const replaced = fact.supersedes ? (await this.#knownFacts()).get(fact.supersedes) : undefined;
       if (replaced?.replaced) throw new ShareError(`The plan no longer uses "${replaced.wording}", so there is nothing to replace. Tell your assistant again.`);
@@ -383,19 +394,19 @@ export class Household {
   async whatIf(changes: Change[], follow: string[]): Promise<WhatIf> {
     const { session, date } = await this.#lastReview();
     const live = new Map((await liveFacts(this.#db, date, session)).map((f) => [f.id, f]));
-    const { all, because } = withBenefits(changes, live);
+    const { all, never, because } = withBenefits(changes, live);
     const imagined = all.map((change): Fact => {
       const f = live.get(change.id);
       if (!f || !IMAGINABLE.has(f.kind)) throw new RangeError(`"${change.id}" cannot be changed here`);
       return {
         id: `what-if:${f.id}`, supersedes: f.id, kind: f.kind, person: f.person ?? undefined, label: f.label ?? undefined,
-        value: change.value ?? f.value, startsOn: change.startsOn ?? f.starts_on ?? undefined, endsOn: change.endsOn ?? f.ends_on ?? undefined,
+        value: change.value ?? f.value, startsOn: change.startsOn ?? f.starts_on ?? undefined, endsOn: (change.endsOn === undefined ? f.ends_on : change.endsOn) ?? undefined,
         sharedBy: f.shared_by, wording: f.wording,
       };
     });
-    const overlay = toOverlay(imagined);
+    const overlay = [...asEdits(imagined), ...[...never].map((id) => ({ id, removed: true }))];
     const titles = new Map((await this.#db.query<{ kind: string; title: string }>("select kind, title from catalogue")).map((c) => [c.kind, c.title]));
-    const found = imagined.length > 0 ? await whatIf(this.#db, date, session, imagined) : [];
+    const found = imagined.length > 0 ? await whatIf(this.#db, date, session, overlay) : [];
     const now = await metrics(this.#db, date, session);
     const then = imagined.length > 0 ? await metrics(this.#db, date, session, overlay) : now;
     const changed = new Set(changes.map((c) => c.id));
@@ -415,7 +426,10 @@ export class Household {
     return {
       now, after: followed.length > 0 ? await metrics(this.#db, date, session, [...overlay, ...followed]) : then,
       verdicts, offers: offers.map((kind) => ({ kind, title: titles.get(kind)! })),
-      moved: all.filter((c) => because.has(c.id)).map((c) => ({ id: c.id, startsOn: c.startsOn!, endsOn: c.endsOn ?? null })),
+      moved: [
+        ...all.filter((c) => because.has(c.id)).map((c) => ({ id: c.id, startsOn: c.startsOn!, endsOn: c.endsOn ?? null })),
+        ...[...never].map((id) => ({ id, startsOn: null, endsOn: null })),
+      ],
     };
   }
 
@@ -532,7 +546,15 @@ export class Household {
       }
     }
     const shares = cards.filter((c) => MONTHLY_SHARES.includes(c.kind) && (c.amount_after ?? 0) > 0).map((c) => ({ title: c.title, amount: c.amount_after! }));
-    return { path, money: { surplus: now.surplus ?? null, steadySurplus: now.steady_surplus ?? null, monthsUntilEmpty: now.months_until_empty ?? null, shares, path } };
+    // what a refused piece of advice would have taken stays with the family, so the summary has to say so
+    const refused = await this.#db.query<{ title: string; amount: number }>(`
+      select c.title, e.amount
+        from evaluate($1::date, $2::int) e join catalogue c on c.kind = e.kind
+        join (select distinct on (kind) kind, status from recommendation where session < $2 order by kind, session desc) l on l.kind = e.kind
+       where l.status = 'declined' and e.kind = any ($3) and e.reason and not e.done and e.amount > 0
+         and not exists (select 1 from review r where r.session = $2 and r.kind = e.kind)
+       order by c.position`, [date, session, MONTHLY_SHARES]);
+    return { path, money: { refused, surplus: now.surplus ?? null, steadySurplus: now.steady_surplus ?? null, monthsUntilEmpty: now.months_until_empty ?? null, shares, path } };
   }
 
   async #keepNotes(session: number, notes: Note[]): Promise<void> {

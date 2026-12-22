@@ -18,8 +18,9 @@ interface Expected { kind: string; verdict: string; before: number | null; after
 async function verdicts() {
   const reference = JSON.parse(readFileSync(new URL("reference.json", import.meta.url), "utf8")) as Record<string, Expected[][]>;
   const differences: string[] = [];
+  // every history starts with the same January, so it counts once
   const count = { verdicts: 0, checkIns: 0, same: 0 };
-  for (const [name, events] of Object.entries(CASES)) {
+  for (const [n, [name, events]] of Object.entries(CASES).entries()) {
     const db = await openDb();
     for (const [i, event] of events.entries()) {
       await applyEvent(db, event);
@@ -29,6 +30,7 @@ async function verdicts() {
       }]));
       const theirs = new Map(reference[name]![i]!.map(({ kind, ...v }) => [kind, { verdict: v.verdict, before: v.before, after: v.after, causes: i === 0 ? [] : [...v.causes].sort() }]));
       if (i === 0) await decide(db, DECLINED_REFINANCE);
+      if (i === 0 && n > 0) continue;
       count.checkIns++;
       for (const kind of new Set([...ours.keys(), ...theirs.keys()])) {
         const [a, b] = [JSON.stringify(ours.get(kind)), JSON.stringify(theirs.get(kind))];

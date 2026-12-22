@@ -12,6 +12,13 @@ Still Holds remembers what every piece of advice stood on. When a fact gives way
 
 Built on [Meko](https://mekodata.ai/) for ContextCon, topic 5: a planner for two adults who share a budget, but not every secret.
 
+## Why it matters
+
+- **Plans rest on facts that change.** In 2025, 30% of US adults could not cover three months of expenses by any means if they lost their main income ([Federal Reserve](https://www.federalreserve.gov/publications/2026-economic-well-being-of-us-households-in-2025-savings-investments.htm)). For them, following advice that has stopped being true is expensive.
+- **Couples plan together without telling each other everything.** 45% of US couples say they do not know everything about each other's finances ([YouGov for Bankrate, December 2025](https://www.bankrate.com/press-releases/43-believe-financial-infidelity-is-at-least-as-bad-as-physical-cheating/)). A shared planner that needs full disclosure does not fit them.
+
+**What is different here.** The planner does not write fresh advice each time you ask. It keeps the reasons under every earlier piece of advice, judges all of them again when a fact changes, and names the fact that did it. "Still right" is an answer too. So is "you said no to this, and your reason is gone."
+
 ## Run it in two minutes
 
 You need Node 22.18 or newer. No keys and no accounts; after `npm install`, no network.
@@ -26,12 +33,14 @@ npm start
 
 Open <http://localhost:4310>, choose **I am Maya**, then **Play all three check-ins for me**. Without keys, Meko is played by an in-memory stand-in, and everything is forgotten when you stop the server.
 
+If your shell has an `ANTHROPIC_API_KEY`, `npm start` uses it, and what you type goes to Anthropic; the first lines and the bottom of every screen say so. `npm run start:stand-in` ignores every key.
+
 What to look at, in this order:
 
 1. **What still holds.** Switch between January, April and October. A broken red bar is a reason that gave way.
-2. **Why?** on "Start childcare when leave ends". You see the fact that changed it, the SQL behind it and the record kept in Meko.
+2. **Why?** on "Start childcare when leave ends". You see the fact that changed it, the SQL behind it and the specialist's record, which on real accounts comes back from Meko.
 3. **Private room.** Ask "What is the $200 a month for?". Then open a second window, choose **I am Daniel** and ask the same.
-4. **What if.** Press "Daniel's contract is extended by six months".
+4. **What if.** Press "Daniel's contract does not end": the October advice turns around. Then press "extended by six months": the savings last longer, but every piece of advice stays, because the gap only moves.
 
 Prefer to click through it yourself? Choose **Open the first check-in** instead. In the private room, **Use this line** fills in what Maya or Daniel says in the story.
 
@@ -45,7 +54,7 @@ Maya and Daniel are invented. So is every number.
 | April | A baby is due in September | The trip, the house fund and the 3-month buffer fall. The card payment shrinks from $780 to $70. The spending limit still holds. |
 | October | Daniel's contract ends | 3 of 5 no longer hold, 1 does, 1 is done, 2 are new. The refinancing they refused is **open again**, because the reason for the "no" fell away. |
 
-October in one line: without changes, later months fall $1,431 short and the savings last 6 months. The new advice brings that to $274 left over each month.
+October in one line: without changes, later months fall $1,431 short and the savings run out within 6 months. Postponing childcare and halving flexible spending leaves $169 a month; with the refinancing they once refused, $274.
 
 ## Two adults, two rooms
 
@@ -56,6 +65,12 @@ Maya sends $200 a month to her brother and is not ready to say so. Daniel knows 
 | ![Maya's assistant finds what she said about her brother](docs/images/maya-room.jpg) | ![Daniel's assistant: You have not told me anything about that](docs/images/daniel-room.jpg) |
 
 A card also shows what the plan would **record** besides the sentence. If the record says more than the sentence does (a date, an amount, the word "baby"), the card cannot be shared.
+
+## One verdict, explained
+
+![Why childcare no longer holds: a parent is at home, because Daniel's contract ends](docs/images/why.jpg)
+
+**Why?** answers in four layers, each one deeper: the reason that broke, the sentence that broke it and who shared it, the SQL with its answer, and the specialist's own reasoning read back from its decision trace in Meko.
 
 ## How it uses Meko
 
@@ -72,9 +87,10 @@ flowchart LR
     T["Agents' turns<br/>decision traces"]
     P["Plan versions<br/>artifacts, linked by hash"]
   end
-  MA -- "approved sentence only" --> F
-  DA -- "approved sentence only" --> F
-  F -- "memory id kept on every fact" --> SQL[("Postgres in the app<br/>facts, amounts, verdicts")]
+  MA -- "approved sentence only" --> SQL[("Postgres in the app<br/>facts, amounts, verdicts")]
+  DA -- "approved sentence only" --> SQL
+  SQL -- "the same sentence" --> F
+  F -. "its memory id" .-> SQL
   SQL --> S["Budget, Debt, Savings, Goals<br/>and a Coordinator"]
   S --> T
   S --> P
@@ -82,14 +98,16 @@ flowchart LR
   P -- "read back in Check-ins" --> UI
 ```
 
-**The wall between the two adults is Meko's, not ours.** Each adult is a separate Meko account with a private datapack. Our server holds one key per account, and neither key opens the other room. The household datapack gets a new sentence, never a pointer to the private one, because its maintainer can read memories there before they are promoted.
+**Between the two accounts, the wall is Meko's.** Each adult is a separate Meko account with a private datapack, and neither account's key opens the other room. The household datapack gets a new sentence, never a pointer to the private one, because its maintainer can read memories there before they are promoted.
+
+**Inside our server, the wall is ours.** One process holds both keys, and until it stops, both adults' talk and the cards they have not approved. Our own code keeps those apart, and tests check it. A version for real families would run one assistant per person.
 
 | Part of Meko | What it does here | Code | Seen working on real Meko |
 |---|---|---|---|
 | Datapacks and members | One private room per adult, one shared household | [`household.ts`](src/household.ts) | Yes: the second account joined, and was refused the first one's private datapack |
-| Conversations | Every private message and every agent's review is a turn with `reasoning` and `plan` | [`cloud.ts`](src/meko/cloud.ts) | Yes with `reasoning`; `plan` not yet |
+| Conversations | What an adult tells their assistant, and every agent's review, is a turn with `reasoning` and `plan`. Questions to one's own assistant only read, so they are not saved | [`cloud.ts`](src/meko/cloud.ts) | Yes with `reasoning`; `plan` not yet |
 | Memory | Private notes stay unpromoted in the private datapack. An approved sentence is written to `household` and promoted | [`household.ts`](src/household.ts) | Yes: the second account read the promoted fact |
-| Learnings | "Groceries really run $871 a month, 12% over plan" waits as a card. It counts once either adult approves it, then becomes shared knowledge | [`household.ts`](src/household.ts) | Promotion, yes. This card, not yet |
+| Learnings | "Groceries really run $871 a month, 12% over plan" waits as a card. Either adult decides for both: a yes makes it shared knowledge, a no keeps it out. Nobody can reword it, because the family reads it as measured | [`household.ts`](src/household.ts) | Promotion, yes. This card, not yet |
 | Decision traces | **Why?** reads the specialist's reasoning back from Meko through the reader's own account | [`Why.tsx`](web/Why.tsx) | Yes: both accounts read a trace |
 | Artifacts | Each plan version is a JSON file that names the hash of the version before it. The screen reads it back and checks the hash | [`Sessions.tsx`](web/Sessions.tsx) | Not yet |
 | Knowledge search | Implemented and covered by the contract test. The app itself lists shared facts instead: a budget needs all of them, not the most similar ones | [`port.ts`](src/meko/port.ts) | Yes: it found the promoted fact |
@@ -121,7 +139,7 @@ All of these run on the stand-in, without a language model. Repeat them with `np
 
 | Question | Result |
 |---|---|
-| Are the verdicts right? | 92 of 92 equal an independent calculation: verdict, amounts and the facts blamed, over 7 histories and 15 check-ins |
+| Are the verdicts right? | 56 of 56 equal an independent calculation: verdict, amounts and, after January, the facts blamed. 7 histories, 9 different check-ins |
 | Does the number check stop a wrong number? | 246 of 248 texts with one wrong number or month were stopped; 25 of 25 correct texts passed |
 | Does it stop a right number in the wrong place? | Mostly not: 56 of 138. This is its known limit |
 | Do private words leak? | 0 of 11 in the household datapack, 0 of 11 in the other adult's room, 11 of 11 in their owner's room |
@@ -129,9 +147,11 @@ All of these run on the stand-in, without a language model. Repeat them with `np
 
 **About the independent calculation.** An AI agent that had not seen our code or our results wrote its own program from [docs/RULES.md](docs/RULES.md).
 
-- Its first run equalled ours in 83 of 92. Seven differences came from two unclear sentences in the rules, two from a real mistake: we printed an amount that rested on an outdated balance.
+- Its first run equalled ours in 47 of 56. Seven differences came from two unclear sentences in the rules, two from a real mistake: we printed an amount that rested on an outdated balance.
 - Its list of doubts led to one more mistake: "from May I earn less" stopped the old pay at once, in April.
-- We corrected the rules and the code, and it calculated again: 92 of 92. Its answers are in [`scripts/reference.json`](scripts/reference.json), the six histories besides the story in [`scripts/cases.ts`](scripts/cases.ts).
+- We corrected the rules and the code, and it calculated again: 56 of 56. Its answers are in [`scripts/reference.json`](scripts/reference.json), the six histories besides the story in [`scripts/cases.ts`](scripts/cases.ts).
+
+**What that did not catch.** Another agent, new to the project, then tried to break the app. It found cases these histories never touch: an amount nobody had stated, or an outdated one, was sometimes counted as $0. We fixed each one and added a test; in those cases the tests are our own, not independent.
 
 This checks that the app follows its rules. It does not show that the rules suit a real family.
 
@@ -139,7 +159,7 @@ This checks that the app follows its rules. It does not show that the rules suit
 
 ## Run it on your own Meko accounts
 
-> **This spends a one-time allowance.** Meko Free does not refill. We count against the smaller published numbers: 500 turns, 5,000 `memory_add` and 500 searches per account. One full story uses 17 turns and 35 `memory_add` on the first account, 2 turns and 7 `memory_add` on the second. The records stay in Meko.
+> **This spends a one-time allowance.** Meko Free does not refill. We count against the smaller published numbers: 500 turns, 5,000 `memory_add` and 500 searches per account. Counted on the stand-in, one full story uses 17 turns and 35 `memory_add` on the first account, 2 turns and 7 `memory_add` on the second. The records stay in Meko.
 
 1. Create two Meko accounts, one per adult. In the first, create a datapack named exactly `household` and invite the second account as a **maintainer**. Leave each account's own `meko_default_datapack` as it is.
 2. Members of a shared datapack see each other's names and e-mail addresses. Choose the accounts with that in mind.
@@ -147,7 +167,7 @@ This checks that the app follows its rules. It does not show that the rules suit
 4. Run `npm run accounts`. It checks that both accounts are set up as above. It only reads the list of datapacks and spends nothing.
 5. Run `npm start`. The first lines say which Meko it uses.
 
-With one key the app refuses to start. `npm run start:stand-in` ignores the keys. On real Meko the "Play … for me" buttons are off, so you click through the story yourself. Spending is counted in `.data/meko-spent-*.json` and stops at the limit; deleting those files resets the count, not the allowance.
+With one key the app refuses to start. On real Meko the "Play … for me" buttons are off, so you click through the story yourself. Spending is counted in `.data/meko-spent-*.json` and stops at the limit; deleting those files resets the count, not the allowance.
 
 `ANTHROPIC_API_KEY` is optional. Without it the prepared lines and the text templates cover the whole story, but free text stays in the private room and makes no cards. The call to Claude is tested against recorded answers; we have not made a live one yet.
 
@@ -156,7 +176,11 @@ With one key the app refuses to start. `npm run start:stand-in` ignores the keys
 - The people, the statements and the groceries learning come with the prepared story. The app does not read bank accounts.
 - Entry is a choice of name, not a login. The server therefore listens only on this computer. The accounts and keys behind it are separate, but whoever sits at the computer can choose either name.
 - The catalogue has 11 pieces of advice, and its rules are simple on purpose. They are not a recommendation for a real household.
-- One process per spending counter: do not run the app and the live test at the same time.
+- The plan looks at two moments: next month, and later months once every known change has happened. What lies between them counts only for a cost with a deadline and for how long the savings last.
+- A change that ends brings nothing back. "From May to July I earn less" needs a second sentence for August; the card says so before anybody approves it.
+- Of the 11 pieces of advice, only the car loan can come back after a "no". The others stay silent, and the money they would take is named as free.
+- With `DATABASE_URL` and no Meko keys, the plan survives a restart but the rooms and traces do not.
+- One process per spending counter: do not run the app and the live contract test (`MEKO_LIVE=1 npx vitest run test/meko.contract`, which spends real allowance) at the same time.
 - Checked in Chromium on a Mac, on wide and phone-sized windows. Not checked in Safari, on a real phone or with a screen reader.
 
 ## For developers
@@ -179,6 +203,6 @@ scripts/      npm run measure, npm run accounts
 | `npm run measure` | The table above |
 | `npm run dev` and `npm run dev:web` | Server with restarts on the stand-in, and Vite on port 4311 |
 
-The SQL is tested on PGlite and gave the same 92 results on PostgreSQL 16.15.
+The SQL is tested on PGlite and gave the same 56 results on PostgreSQL 16.15.
 
 MIT license. Built with Hono, React, Astryx, PGlite and Zod.

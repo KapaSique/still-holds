@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { type Db, openDb } from "../src/engine/db.ts";
-import { applyEvent, decide, review } from "../src/engine/engine.ts";
+import { adviceEffect, applyEvent, decide, metrics, review } from "../src/engine/engine.ts";
 import type { Fact, Verdict } from "../src/engine/types.ts";
 import { SESSIONS } from "../src/story/sessions.ts";
 
@@ -92,6 +92,49 @@ describe("each verdict and its edge", () => {
     ] });
     const due = Object.fromEntries((await review(db, "2027-08-20", 3)).map((x) => [x.kind, x]));
     expect(due.card_extra).toMatchObject({ verdict: "needs_answer", amount_after: null, metric: "dated_need_monthly", cause_fact_ids: ["costs"] });
+  });
+
+  it("a quote past its date asks; it does not say that refinancing stopped paying off", async () => {
+    db = await openDb();
+    await applyEvent(db, { ...january, facts: january.facts.map((f) => (f.id === "car_quote" ? { ...f, staleAfter: "2027-02-28" } : f)) });
+    await review(db, january.date, 1);
+    await applyEvent(db, { id: "e2", session: 2, date: "2027-03-08", title: "Later", facts: [] });
+    expect((await review(db, "2027-03-08", 2)).find((v) => v.kind === "car_refi")).toMatchObject({ verdict: "needs_answer", metric: "car_saving", cause_fact_ids: [] });
+  });
+
+  it("childcare whose price became unknown is still planned, and asks for the price", async () => {
+    await after([{ id: "cc", kind: "essential", label: "childcare", value: 1150, startsOn: "2027-06-01" }]);
+    await applyEvent(db, { id: "e3", session: 3, date: "2027-05-10", title: "Later", facts: [
+      { id: "cc2", kind: "essential", label: "childcare", startsOn: "2027-06-01", supersedes: "cc", sharedBy: "Maya", wording: "test" },
+    ] });
+    expect((await review(db, "2027-05-10", 3)).find((v) => v.kind === "childcare_slot")).toMatchObject({ verdict: "needs_answer", metric: "childcare_cost", cause_fact_ids: ["cc2"] });
+  });
+
+  it("the house gets no amount while nobody knows whether the buffer is full", async () => {
+    const lasting = ["card_jan", "house_jan", "car_jan"].map((id) => ({ id, staleAfter: "2027-12-31" }));
+    const v = await after([], "2027-03-08", [...lasting, { id: "buffer_jan", staleAfter: "2027-02-28" }]);
+    expect(v.card_extra!.verdict).toBe("holds");
+    for (const kind of ["buffer_3m", "house"]) expect(v[kind], kind).toMatchObject({ verdict: "needs_answer", amount_after: null });
+  });
+
+  it("new advice whose amount is unknown asks, and becomes new once it is known", async () => {
+    const v = await after([
+      { id: "child", kind: "child", startsOn: "2027-09-10" },
+      { id: "costs", kind: "one_off", label: "baby", startsOn: "2027-09-01" },
+    ]);
+    expect(v.buffer_3m!.verdict).toBe("no_longer_holds");
+    expect(v.buffer_6m).toMatchObject({ verdict: "needs_answer", amount_before: null, amount_after: null, metric: "dated_need_monthly", cause_fact_ids: ["costs"] });
+    await applyEvent(db, { id: "e3", session: 3, date: "2027-02-20", title: "Later", facts: [
+      { id: "costs2", kind: "one_off", label: "baby", value: 3500, startsOn: "2027-09-01", supersedes: "costs", sharedBy: "Maya", wording: "test" },
+    ] });
+    expect((await review(db, "2027-02-20", 3)).find((x) => x.kind === "buffer_6m")).toMatchObject({ verdict: "new", amount_after: 0 });
+  });
+
+  it("halving flexible spending halves all of it, however many facts it is made of", async () => {
+    await after([{ id: "fun", kind: "flexible", label: "fun", value: 300 }]);
+    const [before, then] = [await metrics(db, "2027-02-10", 2), await metrics(db, "2027-02-10", 2, await adviceEffect(db, "2027-02-10", 2, ["flex_cut"]))];
+    expect(then.flexible).toBe(before.flexible! / 2);
+    expect(then.steady_surplus).toBe(before.steady_surplus! + before.flexible! / 2);
   });
 
   it("no free money pauses advice at $0, never below", async () => {

@@ -40,7 +40,9 @@ function Footer({ status }: { status: StatusView }) {
     <LayoutFooter hasDivider padding={3}>
       <HStack gap={3} paddingInline={2} justify="between" wrap="wrap">
         <Text type="supporting" weight="semibold">{status.disclaimer}</Text>
-        {hasRoom && status.mode === "stand-in" && <Text type="supporting">Meko is played by a stand-in here, so nothing leaves this computer.</Text>}
+        {/* where typed words go is no detail, so it stays on a phone too */}
+        {status.hasWriter && <Text type="supporting">Claude is on: what you type and share here goes to Anthropic.</Text>}
+        {hasRoom && status.mode === "stand-in" && <Text type="supporting">Meko is played by a stand-in here{status.hasWriter ? "." : ", so nothing leaves this computer."}</Text>}
       </HStack>
     </LayoutFooter>
   );

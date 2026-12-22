@@ -12,6 +12,9 @@ const toRow = (f: Fact) => ({
 
 export const toOverlay = (facts: Fact[]): Overlay => facts.map(toRow);
 
+/** The same facts imagined differently from the start. A plain overlay with a later start would leave the old one running until then. */
+export const asEdits = (facts: Fact[]): Overlay => facts.map((f) => ({ ...toRow(f), edit: true }));
+
 /** Stores an event. Returns false when it was already stored. */
 export async function applyEvent(db: Db, event: LifeEvent): Promise<boolean> {
   const payload = { ...event, facts: event.facts.map(toRow) };
@@ -39,9 +42,9 @@ export async function review(db: Db, asOf: string, session: number): Promise<Ver
 }
 
 /** The same review for facts that are only imagined. Writes nothing. */
-export function whatIf(db: Db, asOf: string, session: number, facts: Fact[]): Promise<Verdict[]> {
+export function whatIf(db: Db, asOf: string, session: number, overlay: Overlay): Promise<Verdict[]> {
   return db.query<Verdict>(`select ${VERDICT} from review_advice($1::date, $2::int, $3::jsonb)`,
-    [asOf, session, JSON.stringify(toOverlay(facts))]);
+    [asOf, session, JSON.stringify(overlay)]);
 }
 
 export async function decide(db: Db, d: FamilyDecision): Promise<void> {

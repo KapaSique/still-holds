@@ -43,7 +43,7 @@ const HAS_END = new Set(["income", "benefit", "leave"]);
 /** Questions families ask, made from the facts they have. */
 function presets(facts: LiveFact[], date: string): { label: string; change: Change }[] {
   return facts.flatMap((f): { label: string; change: Change }[] => {
-    if (f.kind === "income" && f.ends_on) return [{ label: `${f.person}'s contract is extended by six months`, change: { id: f.id, endsOn: endOfMonth(f.ends_on, 6) } }];
+    if (f.kind === "income" && f.ends_on) return [{ label: `${f.person}'s contract does not end`, change: { id: f.id, endsOn: null } }, { label: `${f.person}'s contract is extended by six months`, change: { id: f.id, endsOn: endOfMonth(f.ends_on, 6) } }];
     if (f.kind === "income") return [{ label: `${f.person}'s pay ends next month`, change: { id: f.id, endsOn: endOfMonth(date, 1) } }];
     if (f.label === "rent" && f.value) return [{ label: "Rent goes up by 10%", change: { id: f.id, value: Math.round(f.value * 1.1) } }];
     if (f.label === "childcare" && f.value) return [{ label: "Childcare costs half as much", change: { id: f.id, value: Math.round(f.value / 2) } }];
@@ -79,7 +79,7 @@ function Desk({ start }: { start: Start }) {
   const change = (fact: LiveFact, next: Omit<Change, "id">) => setChanges((all) => {
     const merged = { ...all[fact.id], id: fact.id, ...next };
     if (merged.value === fact.value) delete merged.value;
-    if (!merged.endsOn || merged.endsOn === fact.ends_on) delete merged.endsOn;
+    if (merged.endsOn === fact.ends_on) delete merged.endsOn;
     const { [fact.id]: _, ...others } = all;
     return merged.value === undefined && merged.endsOn === undefined ? others : { ...others, [fact.id]: merged };
   });
@@ -165,7 +165,7 @@ function Money({ now, after }: Pick<Imagined, "now" | "after">) {
     <VStack gap={0.5}>
       <Text type="large" weight="semibold" as="p">{capital(is ?? "nobody knows what later months leave")}.</Text>
       {was && was !== is && <Text as="p">In the plan, {was}.</Text>}
-      {months != null && (after.steady_surplus ?? 0) < 0 && <Text as="p">The savings would last {months} {months === 1 ? "month" : "months"}{planned != null && planned !== months && `, not ${planned} as in the plan`}.</Text>}
+      {months != null && (after.steady_surplus ?? 0) < 0 && <Text as="p">The savings would run out within {months} {months === 1 ? "month" : "months"}{planned != null && planned !== months && `, not within ${planned} as in the plan`}.</Text>}
     </VStack>
   );
 }
@@ -176,12 +176,12 @@ function FactRow({ fact, change, moved, onChange, date }: { fact: LiveFact; chan
     <VStack gap={3}>
       <Divider />
       <HStack gap={2} align="center" wrap="wrap">
-        <Text as="p" weight={change || moved ? "semibold" : "normal"} xstyle={styles.wording}>“{fact.wording}”{change && " Changed in this draft."}{moved && ` In this draft it starts on ${longDate(moved.startsOn)}, once ${fact.person}'s pay ends.`}</Text>
+        <Text as="p" weight={change || moved ? "semibold" : "normal"} xstyle={styles.wording}>“{fact.wording}”{change && " Changed in this draft."}{moved && (moved.startsOn ? ` In this draft it starts on ${longDate(moved.startsOn)}, once ${fact.person}'s pay ends.` : ` In this draft it never starts, because ${fact.person}'s pay does not end.`)}</Text>
         {fact.value !== null && (
           <NumberInput label={`${isPercent ? "Percent of pay" : "Dollars"}: ${fact.wording}`} isLabelHidden formatValue={isPercent ? (n) => `${n}%` : usd} isWheelEnabled={false} size="sm" width={92} min={0} max={1_000_000} value={change?.value ?? fact.value} onChange={(value) => onChange({ value })} />
         )}
         {HAS_END.has(fact.kind) && (
-          <DateInput label={`Ends on: ${fact.wording}`} isLabelHidden placeholder="No end date" format={longDate} size="sm" width={196} min={date as Day as never} value={(change?.endsOn ?? moved?.endsOn ?? fact.ends_on ?? undefined) as never} onChange={(endsOn) => onChange({ endsOn })} />
+          <DateInput label={`Ends on: ${fact.wording}`} isLabelHidden placeholder="No end date" format={longDate} size="sm" width={196} min={date as Day as never} hasClear value={((change?.endsOn === undefined ? (moved?.endsOn ?? fact.ends_on) : change.endsOn) ?? undefined) as never} onChange={(endsOn) => onChange({ endsOn: endsOn ?? null })} />
         )}
       </HStack>
     </VStack>

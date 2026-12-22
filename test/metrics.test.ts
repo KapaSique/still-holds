@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Db, openDb } from "../src/engine/db.ts";
 import { adviceEffect, applyEvent, metrics, toOverlay } from "../src/engine/engine.ts";
+import type { Fact } from "../src/engine/types.ts";
 import { SESSIONS } from "../src/story/sessions.ts";
 
 let db: Db;
@@ -84,6 +85,64 @@ describe("incomplete or awkward facts", () => {
 
   it("a dated cost that is due but not confirmed as paid is unknown", async () => {
     expect((await metrics(db, "2027-10-05", 2)).dated_left).toBeNull();
+  });
+
+  // April's facts, with one of them unknown or odd. Shared by a test person, so nothing here is the story.
+  const april = (...facts: Partial<Fact>[]) => at(2, toOverlay(facts.map((f) => ({ sharedBy: "Maya", wording: "test", ...f }) as Fact)));
+
+  it("a cost with a deadline and no amount, or no date, is a need nobody can put a number on", async () => {
+    const costs = { id: "x", kind: "one_off", label: "baby", value: 3500, startsOn: "2027-09-01", supersedes: "baby_costs" } as const;
+    expect(await april(costs)).toMatchObject({ dated_need_monthly: 1140 });
+    for (const odd of [{ value: undefined }, { startsOn: undefined }]) {
+      expect(await april({ ...costs, ...odd }), JSON.stringify(odd)).toMatchObject({ dated_left: null, dated_need_monthly: null, room_after_dated: null });
+    }
+  });
+
+  it("a fund that went out of date is unknown, not empty", async () => {
+    const m = await april({ id: "pot", kind: "balance", label: "baby", value: undefined });
+    expect(m).toMatchObject({ dated_left: null, dated_need_monthly: null });
+  });
+
+  it("an unknown cost during the leave makes the need unknown, not smaller", async () => {
+    const m = await april({ id: "med", kind: "essential", label: "medical", value: undefined, startsOn: "2027-09-01", endsOn: "2027-11-30" });
+    expect(m).toMatchObject({ surplus: 1219, dated_left: null, dated_need_monthly: null });
+  });
+
+  it("an unknown leave percentage makes that month unknown, not full pay", async () => {
+    const m = await april({ id: "off", kind: "leave", person: "Daniel", value: undefined, startsOn: "2027-05-01", endsOn: "2027-05-31" });
+    expect(m.surplus).toBeNull();
+  });
+
+  it("an unknown month hides when the savings run out, unless they run out before it", async () => {
+    const unknown = (startsOn: string, endsOn: string) => ({ id: "med", kind: "essential", label: "medical", value: undefined, startsOn, endsOn }) as const;
+    const october = (fact: Partial<Fact>) => at(3, toOverlay([{ sharedBy: "Maya", wording: "test", ...fact } as Fact]));
+    expect((await october(unknown("2028-02-01", "2028-02-28"))).months_until_empty).toBeNull();
+    expect((await october(unknown("2028-10-01", "2028-10-31"))).months_until_empty).toBe(6);
+  });
+
+  it("one unknown part makes a sum unknown", async () => {
+    expect((await at(1, toOverlay([{ id: "x", kind: "balance", label: "buffer", value: null, sharedBy: "statement", wording: "test" }]))).buffer_months).toBeNull();
+    expect((await at(1, toOverlay([{ id: "x", kind: "flexible", label: "fun", value: null, sharedBy: "Maya", wording: "test" }]))).flexible).toBeNull();
+  });
+
+  it("a quote that went out of date is unknown; no quote at all frees nothing", async () => {
+    expect((await at(1, toOverlay([{ id: "x", kind: "quote", label: "car", value: null, supersedes: "car_quote", sharedBy: "statement", wording: "test" }]))).car_saving).toBeNull();
+    expect((await at(1, [{ id: "car_quote", removed: true }])).car_saving).toBe(0);
+  });
+
+  it("a payment counts for the earliest cost first, and the next cost gets its turn", async () => {
+    const paid = { id: "p", kind: "paid", label: "baby", value: 3500 } as const;
+    expect(await april(paid)).toMatchObject({ dated_goal: 1, dated_left: 0 });
+    // January 2028 to 1 March is what the leave no longer touches: only the $1,200 is left, minus nothing saved
+    const stroller = { id: "s", kind: "one_off", label: "baby", value: 1200, startsOn: "2028-03-01" } as const;
+    expect(await april(paid, stroller)).toMatchObject({ dated_left: 1200, dated_need_monthly: 120 });
+    // $1,000 of $3,500 paid: the rest and the leave months are still ahead
+    expect((await april({ ...paid, value: 1000 })).dated_left).toBe((await at(2)).dated_left! - 1000);
+  });
+
+  it("a leave runs until the one that replaces it starts", async () => {
+    const m = await metrics(db, "2027-10-05", 2, toOverlay([{ id: "x", kind: "leave", person: "Maya", value: 30, startsOn: "2027-12-01", endsOn: "2028-02-28", supersedes: "maya_leave", sharedBy: "Maya", wording: "test" }]));
+    expect(m.surplus).toBe((await metrics(db, "2027-10-05", 2)).surplus);
   });
 
   it("survives a household with nothing in it", async () => {

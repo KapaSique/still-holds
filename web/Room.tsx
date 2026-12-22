@@ -91,7 +91,7 @@ export function Room({ home, refresh, tell }: Shared) {
             </VStack>}
           </>}
           {session && waiting.length === 0 && <Text as="p">{known.length > 0 ? "Nothing waits for your approval." : "Nothing yet. Tell your assistant what is new, and it will suggest sentences here."}</Text>}
-          {waiting.length > 0 && <Text as="p">Change the words if you like. Then share each sentence, or keep it here.</Text>}
+          {waiting.some((c) => c.from !== "learning") && <Text as="p">Change the words if you like. Then share each sentence, or keep it here.</Text>}
           {waiting.map((card) => <Approval key={card.id} card={card} send={send} />)}
           {session && known.length > 0 && <>
             <Divider />
@@ -174,12 +174,19 @@ function Approval({ card, send }: { card: ShareCard; send: Send }) {
   }, [card, text, value, isChanged]);
 
   const isPercent = card.fact.kind === "leave" || card.fact.kind === "debt_apr";
+  // measured, not said: the family reads it as "Your spending shows", so nobody may reword it
+  const isMeasured = card.from === "learning";
   return (
     <VStack as="article" gap={2}>
-      <TextArea label={card.from === "learning" ? "Learned from your spending. Either of you may approve it" : "The sentence the family would read"} isLabelHidden={card.from !== "learning"} rows={2} value={text} onChange={setText}
-        status={found.unsaid.length > 0 ? { type: "error", message: `The plan would also record ${list(found.unsaid)}, and this sentence does not say so. Add it, or keep the sentence private.` } : undefined} />
+      {isMeasured
+        ? <VStack gap={1}>
+            <Text type="label" as="p">Learned from your spending. One of you decides for both</Text>
+            <Text as="p">“{card.text}”</Text>
+          </VStack>
+        : <TextArea label="The sentence the family would read" isLabelHidden rows={2} value={text} onChange={setText}
+            status={found.unsaid.length > 0 ? { type: "error", message: `The plan would also record ${list(found.unsaid)}, and this sentence does not say so. Add it, or keep the sentence private.` } : undefined} />}
       <HStack gap={4} align="start" wrap="wrap">
-        {withAmount(card) && <NumberInput label={isPercent ? "Percent" : "Amount in dollars"} width={150} size="sm" min={0} max={1_000_000} value={value} onChange={setValue} />}
+        {withAmount(card) && !isMeasured && <NumberInput label={isPercent ? "Percent" : "Amount in dollars"} width={150} size="sm" min={0} max={1_000_000} value={value} onChange={setValue} />}
         <VStack gap={0.5} xstyle={styles.record}>
           <Text type="label" as="p">The plan would record</Text>
           {found.recorded.map((line) => <Text key={line} as="p">{line}</Text>)}
@@ -187,7 +194,7 @@ function Approval({ card, send }: { card: ShareCard; send: Send }) {
       </HStack>
       <HStack gap={2}>
         <Button label="Share with the family" size="sm" variant="primary" isDisabled={found.unsaid.length > 0 || !text.trim()} clickAction={async () => { await send(`/room/cards/${card.id}/share`, approved); }} />
-        <Button label="Keep it private" size="sm" clickAction={async () => { await send(`/room/cards/${card.id}/decline`); }} />
+        <Button label={isMeasured ? "Leave it out of the plan" : "Keep it private"} size="sm" clickAction={async () => { await send(`/room/cards/${card.id}/decline`); }} />
       </HStack>
       <Divider />
     </VStack>

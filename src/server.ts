@@ -11,8 +11,11 @@ import { modeFrom, openWorld } from "./world.ts";
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 if (existsSync(at("../.env"))) process.loadEnvFile(at("../.env"));
 
-const mode = modeFrom(process.env, process.argv.includes("--stand-in"));
-const api = createApi(await openWorld(process.env, mode), () => openWorld(process.env, mode));
+const offline = process.argv.includes("--stand-in");
+const mode = modeFrom(process.env, offline);
+const open = () => openWorld(process.env, mode, { offline });
+const world = await open();
+const api = createApi(world, open);
 
 const site = new Hono();
 site.use(secureHeaders({
@@ -29,6 +32,9 @@ const port = Number(process.env.PORT || 4310);
 const hostname = process.env.HOST || "127.0.0.1";
 serve({ fetch: site.fetch, port, hostname }, () => {
   console.log(`\nStill Holds is ready: http://localhost:${port}`);
-  console.log(mode === "cloud" ? "Meko: two real accounts. Every check-in uses up their one-time allowance." : "Meko: in-memory stand-in. No keys, no network; everything is forgotten on exit.");
+  console.log(mode === "cloud" ? "Meko: two real accounts. Every check-in uses up their one-time allowance." : "Meko: in-memory stand-in. Everything is forgotten on exit.");
+  console.log(world.hasWriter
+    ? "Claude: on, because ANTHROPIC_API_KEY is set. What you type in a private room and what the family shares goes to Anthropic. To stay offline: npm run start:stand-in"
+    : "Claude: off. Texts come from templates, and nothing is sent to Anthropic.");
   console.log(`${DISCLAIMER}\n`);
 });
