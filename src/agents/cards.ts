@@ -16,6 +16,8 @@ export interface ShareCard {
   /** Said by the record but not by the text. Sharing is refused until this is empty. */
   unsaid: string[];
   status: "proposed" | "shared" | "declined";
+  /** Who shared it. For a learning this is not known until one of the two does. */
+  sharedBy?: string;
   /** The day it was said, which tells what "in May" means. */
   saidOn: string;
   fact: Fact;

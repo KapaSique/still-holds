@@ -76,6 +76,24 @@ describe("who is asking", () => {
   });
 });
 
+describe("what each adult has shared", () => {
+  it("counts a learning only for the one who approved it", async () => {
+    const s = await serve();
+    await checkIn(s, 1);
+    await s.call("POST", "/sessions/2/open", s.maya);
+    const cards = async (token: string) => (await s.call("GET", "/room", token)).body.cards as { id: string; from: string; status: string }[];
+    const offered = (await cards(s.daniel)).find((c) => c.from === "learning")!;
+    expect(await cards(s.maya)).toContainEqual(expect.objectContaining({ id: offered.id, status: "proposed" }));
+    const text = (offered as unknown as { text: string }).text;
+    expect((await s.call("POST", `/room/cards/${offered.id}/share`, s.daniel, { text })).status).toBe(200);
+    expect(await cards(s.daniel)).toContainEqual(expect.objectContaining({ id: offered.id, status: "shared" }));
+    expect((await cards(s.maya)).map((c) => c.id)).not.toContain(offered.id);
+    // a click on the card still open in the other room is no error and changes nothing
+    expect((await s.call("POST", `/room/cards/${offered.id}/share`, s.maya, { text })).status).toBe(200);
+    expect((await cards(s.maya)).map((c) => c.id)).not.toContain(offered.id);
+  });
+});
+
 describe("three check-ins", () => {
   it("runs the whole story over HTTP", async () => {
     const s = await serve();

@@ -188,10 +188,10 @@ export class Household {
     return this.#assistant(person).ask(question);
   }
 
-  /** Cards this person may see: their own, and learnings that wait for either adult. */
+  /** Cards this person may see: their own, and learnings unless the other adult has shared them already. */
   cardsFor(person: string): ShareCard[] {
     this.#assistant(person);
-    return [...this.#cards.values()].filter((c) => c.from === person || c.from === "learning");
+    return [...this.#cards.values()].filter((c) => c.from === person || (c.from === "learning" && (c.sharedBy ?? person) === person));
   }
 
   /** What a card would record, and what its sentence would leave out, if it were shared like this. */
@@ -246,7 +246,7 @@ export class Household {
       const session = await this.#openFor(card.session);
       // the headline belongs to the sentence it was shown with
       await addFact(this.#db, eventId(session), fact, text === card.text ? card.headline : undefined);
-      this.#cards.set(cardId, { ...card, session, status: "shared", text, fact });
+      this.#cards.set(cardId, { ...card, session, status: "shared", sharedBy: by, text, fact });
     });
     return { notice: await this.save() };
   }
