@@ -112,7 +112,7 @@ flowchart LR
 | Artifacts | Each plan version is a JSON file that names the hash of the version before it. The screen reads it back and checks the hash | [`Sessions.tsx`](web/Sessions.tsx) | Yes: all 3 files came back with the same hash, for both accounts |
 | Knowledge search | Implemented and covered by the contract test. The app itself lists shared facts instead: a budget needs all of them, not the most similar ones | [`port.ts`](src/meko/port.ts) | Yes, in a separate access check: it found the promoted fact |
 
-"Yes" means a run of the whole story on two real Free accounts on 22 December 2026, without Claude. A script sent the same requests the screens send; then we read the results on the screens as both adults. See [what it showed](#one-run-on-real-meko).
+"Yes" means a run of the whole story on two real Free accounts on 22 December 2026, without Claude. A script sent the same requests the screens send; then we read the results on the screens as both adults. Later that day we clicked through the story once more to film it. See [what both runs showed](#two-runs-on-real-meko).
 
 **How the context gets better together.** Each approved sentence can replace an earlier one, and the old one is kept. A private message never changes the plan, an approved one can overturn advice from two check-ins ago, and the family's own "no" is remembered with its reason.
 
@@ -157,9 +157,9 @@ This checks that the app follows its rules. It does not show that the rules suit
 
 **Not measured yet:** how long a stranger needs to understand one verdict from its record, and how often Claude writes a wrong number.
 
-### One run on real Meko
+### Two runs on real Meko
 
-| Question | Result, 22 December 2026 |
+| Question | First run, 22 December 2026 |
 |---|---|
 | Same plan as on the stand-in? | Yes, in all three check-ins: every verdict, amount and sentence |
 | Same spending? | Yes: 17 turns and 35 `memory_add` for Maya, 2 and 7 for Daniel, no searches. This is our own count of calls; Meko does not show its count to an API key |
@@ -173,7 +173,7 @@ This checks that the app follows its rules. It does not show that the rules suit
 - Both adults opened the joint conversation under one session id. On Meko it belongs to the account that opened it, so Daniel's facts were refused. The run stopped at the first check-in and went on after the fix, without writing anything twice.
 - Two of the 15 traces came back without the step we read the `plan` from. Meko also keeps the plan at the top of the trace, and the app now reads it there. The question is missing in those two, so the panel leaves it out.
 
-**The wait is gone, but only the stand-in has shown it so far.** We slowed every stand-in call down to one second and ran the same story on the code before and after the change:
+**The wait is gone.** Saving moved to the background. On the stand-in, with every call slowed down to one second, the same story took this long before and after the change:
 
 | | Before | After |
 |---|---|---|
@@ -181,7 +181,21 @@ This checks that the app follows its rules. It does not show that the rules suit
 | Share a sentence | 6.0 seconds | 1.0 second, one read of the private room |
 | Spending for the whole story | 17 and 35, 2 and 7 | the same |
 
-Tests also let people act before the last step is saved, make Meko fail halfway, and stop the server in the middle of a save. Every sentence still ends up in `household` once. We have not repeated the run on real Meko, so there is no new time from it, and we do not know whether Meko slows down when an adult talks to their assistant during a save.
+Tests also let people act before the last step is saved, make Meko fail halfway, and stop the server in the middle of a save. Every sentence still ends up in `household` once.
+
+**Then we ran it on real Meko again**, on the same two accounts, by clicking through the screens in two windows. This run is the one in our video.
+
+| Question | Second run, 22 December 2026 |
+|---|---|
+| Do people still wait for Meko? | No. January opened in 0.03 seconds instead of 34, April in 0.06, October in 0.02. Sharing a sentence took 0.6 to 0.7 seconds, the first one 2.5 |
+| How long does the background save take? | After opening a check-in: 16, 10 and 5 seconds. After sharing: 4 to 11 seconds. After a review: 4 to 9 seconds |
+| Did Meko refuse anything or ask us to slow down? | No. Sentences were shared while a save was running, and once an adult talked to their assistant during one |
+| Same plan? | Yes: all three files have the same hash as in the first run |
+| Spending? | 17 turns for Maya and 2 for Daniel, as before, and no `memory_add`. All 38 sentences were already in `household`, so the app linked them and wrote none twice |
+
+These save times therefore do not include writing new sentences. A first story on new accounts will take longer in the background; we have not measured by how much.
+
+**The second run found a third mistake, and it went in two parts because of it.** Meko makes a message's id from the seed the app sends. Our seeds named only the check-in and the specialist, so a second story in the same accounts got the ids of the first. Meko answered "accepted" to the five January records, but they never appeared. We stopped after January, put the conversation into the seed, taught the stand-in to behave the same way, and continued an hour later with April and October. Both accounts can read all 10 of their records. The five from January stay missing in that plan: its **Why?** panel says that Meko is still writing them, which is not true. The video does not open them.
 
 Meko also writes notes of its own from every turn. Those in `household` hold nothing private. Those in the private rooms can carry a wrong year: the story happens in 2027, and one note says 2026. The plan never uses these notes.
 
