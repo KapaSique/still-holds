@@ -62,6 +62,32 @@ create table if not exists review_session (
   as_of   date not null
 );
 
+-- What the agents said about each verdict, and the Meko turn that holds the trace.
+-- "summary" is the coordinator's. No message_id means the trace is not saved in Meko.
+create table if not exists advice_note (
+  session         int  not null,
+  kind            text not null,
+  agent           text not null,
+  body            text not null,
+  written_by      text not null check (written_by in ('model', 'template')),
+  datapack_id     text,
+  conversation_id text,
+  message_id      text,
+  primary key (session, kind)
+);
+
+-- One artifact per session. Each names the hash of the one before it.
+create table if not exists plan_version (
+  session      int primary key,
+  content_hash text    not null,
+  saved        boolean not null default false
+);
+
+-- Names this household's conversations in Meko, so that a restart finds the same ones.
+create table if not exists app_run (
+  id text primary key
+);
+
 -- What each piece of advice rests on. Within a group all premises must hold; one group is enough.
 --   reason  why the advice makes sense at all
 --   done    when its goal is reached
@@ -436,6 +462,14 @@ language sql stable as $$
    order by c.position
 $$;
 
+create or replace function insert_facts(p_event_id text, p_session int, p_facts jsonb) returns void language sql as $$
+  insert into fact (id, kind, person, label, value, starts_on, ends_on, stale_after, shared_by, wording, supersedes, session, event_id)
+  select f ->> 'id', f ->> 'kind', f ->> 'person', f ->> 'label', (f ->> 'value')::numeric,
+         (f ->> 'starts_on')::date, (f ->> 'ends_on')::date, (f ->> 'stale_after')::date,
+         f ->> 'shared_by', f ->> 'wording', f ->> 'supersedes', p_session, p_event_id
+    from jsonb_array_elements(p_facts) f
+$$;
+
 -- Stores an event once. Sending the same event again changes nothing and returns false.
 create or replace function apply_event(p_event jsonb) returns boolean language plpgsql as $$
 begin
@@ -451,12 +485,25 @@ begin
   if not found then
     return false;
   end if;
-  insert into fact (id, kind, person, label, value, starts_on, ends_on, stale_after, shared_by, wording, supersedes, session, event_id)
-  select f ->> 'id', f ->> 'kind', f ->> 'person', f ->> 'label', (f ->> 'value')::numeric,
-         (f ->> 'starts_on')::date, (f ->> 'ends_on')::date, (f ->> 'stale_after')::date,
-         f ->> 'shared_by', f ->> 'wording', f ->> 'supersedes', (p_event ->> 'session')::int, p_event ->> 'id'
-    from jsonb_array_elements(p_event -> 'facts') f;
+  perform insert_facts(p_event ->> 'id', (p_event ->> 'session')::int, p_event -> 'facts');
   return true;
+end
+$$;
+
+-- Adds one approved fact to an event whose session is still open, and may give the event its headline.
+create or replace function add_fact(p_event_id text, p_fact jsonb, p_title text default null) returns void language plpgsql as $$
+declare
+  v_session int;
+begin
+  select session into v_session from event where id = p_event_id;
+  if v_session is null then
+    raise exception 'no event "%"', p_event_id;
+  end if;
+  if exists (select 1 from review_session where session >= v_session) then
+    raise exception 'session % is already reviewed; add the fact to a later one', v_session;
+  end if;
+  perform insert_facts(p_event_id, v_session, jsonb_build_array(p_fact));
+  update event set title = p_title where id = p_event_id and p_title is not null;
 end
 $$;
 

@@ -48,7 +48,7 @@ const APRIL: LifeEvent = {
     { id: "buffer_apr", kind: "balance", label: "buffer", value: 6887, supersedes: "buffer_jan", staleAfter: "2027-10-31", sharedBy: "statement", wording: "The emergency buffer holds $6,887." },
     { id: "house_apr", kind: "balance", label: "house", value: 630, supersedes: "house_jan", staleAfter: "2027-10-31", sharedBy: "statement", wording: "The house fund holds $630." },
     { id: "baby", kind: "child", startsOn: "2027-09-01", sharedBy: "Maya", wording: "We are expecting a baby in September." },
-    { id: "baby_costs", kind: "one_off", label: "baby", value: 3500, startsOn: "2027-09-01", sharedBy: "Maya", wording: "We need $3,500 for the birth and first things by September." },
+    { id: "baby_costs", kind: "one_off", label: "baby", value: 3500, startsOn: "2027-09-01", sharedBy: "Maya", wording: "We need $3,500 for the baby's first things by September." },
     { id: "maya_leave", kind: "leave", person: "Maya", value: 60, startsOn: "2027-09-01", endsOn: "2027-11-30", sharedBy: "Maya", wording: "I will be on leave September to November at 60% pay." },
     { id: "childcare", kind: "essential", label: "childcare", value: 1150, startsOn: "2027-12-01", sharedBy: "Maya", wording: "Childcare will cost $1,150 a month from December." },
   ],

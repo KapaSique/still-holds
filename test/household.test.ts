@@ -1,0 +1,248 @@
+import { createHash } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ShareError, type SessionReport } from "../src/household.ts";
+import { LINES, OPENINGS } from "../src/story/private.ts";
+import { SESSIONS } from "../src/story/sessions.ts";
+import { play, stage, type Stage } from "./play.ts";
+
+const TABLES = ["event", "fact", "recommendation", "family_decision", "review", "review_session", "advice_note", "plan_version"];
+const allRows = async ({ db }: Stage) => JSON.stringify(await Promise.all(TABLES.map((t) => db.query(`select * from ${t} order by 1, 2`))));
+const amounts = (r: SessionReport) => r.advice.map(({ card: c }) => [c.kind, c.verdict, c.amount_before, c.amount_after]);
+
+describe.each([{ way: "the stub", wire: false }, { way: "the cloud adapter and Meko's message format", wire: true }])("three sessions through $way", ({ wire }) => {
+  let s: Stage;
+  const reports: SessionReport[] = [];
+  const notices: string[] = [];
+
+  beforeAll(async () => {
+    s = await stage({ wire });
+    for (const n of [1, 2, 3]) {
+      const played = await play(s, n);
+      reports.push(played.report);
+      notices.push(...played.notices);
+    }
+  });
+  afterAll(() => s.db.close());
+
+  it("gives the same verdicts as the engine alone", () => {
+    expect(amounts(reports[0]!)).toEqual([
+      ["card_extra", "new", null, 780], ["buffer_3m", "new", null, 320], ["house", "new", null, 210],
+      ["trip", "new", null, 1800], ["flex_cap", "new", null, 900], ["car_refi", "new", null, 205],
+    ]);
+    expect(amounts(reports[1]!)).toEqual([
+      ["card_extra", "holds_new_amount", 780, 70], ["baby_fund", "new", null, 1140], ["buffer_3m", "no_longer_holds", 320, null],
+      ["buffer_6m", "new", null, 0], ["house", "no_longer_holds", 210, null], ["trip", "no_longer_holds", 1800, null],
+      ["flex_cap", "holds", 900, 900], ["childcare_slot", "new", null, 1150],
+    ]);
+    expect(amounts(reports[2]!)).toEqual([
+      ["card_extra", "no_longer_holds", 70, null], ["baby_fund", "done", 1140, null], ["buffer_6m", "holds", 0, 0],
+      ["flex_cap", "no_longer_holds", 900, null], ["flex_cut", "new", null, 450], ["childcare_slot", "no_longer_holds", 1150, null],
+      ["childcare_delay", "new", null, 1150], ["car_refi", "reopened", 205, 205],
+    ]);
+  });
+
+  it("shows headlines people approved and the way out of the October gap", () => {
+    expect(reports.map((r) => r.title)).toEqual(["First plan", "A baby is due in September", "Daniel's contract ends"]);
+    expect(reports[2]!.path.map((p) => [p.kind, p.steadySurplus])).toEqual([["childcare_delay", -281], ["flex_cut", 169], ["car_refi", 274]]);
+    expect(reports.map((r) => r.summary)).toEqual([
+      '$1,310 is left each month. It goes like this: $780 for "Pay extra on the credit card", $320 for "Build a 3-month buffer", $210 for "Put money toward the house".',
+      '$1,219 is left each month. It goes like this: $70 for "Pay extra on the credit card", $1,140 for "Save for the baby before September". Later months leave $69 each.',
+      "If nothing changes, later months fall $1,431 short and the savings last 6 months. With the new advice, later months leave $274 each.",
+    ]);
+  });
+
+  it("saves everything to Meko, and every fact links to its shared memory", async () => {
+    expect(notices).toEqual([]);
+    expect(reports.map((r) => r.notice)).toEqual([null, null, null]);
+    const at = await s.ports.Daniel.startConversation(s.packs.household, "check", "check");
+    const shared = new Map((await s.ports.Daniel.listShared(at)).map((m) => [m.id, m.text]));
+    const facts = await s.db.query<{ wording: string; meko_memory_id: string }>("select wording, meko_memory_id from fact");
+    expect(facts).toHaveLength(SESSIONS.flatMap((x) => x.facts).length);
+    for (const f of facts) expect(shared.get(f.meko_memory_id)).toBe(f.wording);
+  });
+
+  it("both adults can read the trace behind every verdict", async () => {
+    for (const report of reports) {
+      for (const { card, text } of report.advice) {
+        const { status, trace } = await s.home.trace(report.session, card.kind, "Daniel");
+        expect(status).toBe("saved");
+        expect(trace!.output).toContain(text);
+        expect(trace!.reasoning).toContain(card.title);
+        expect(trace!.plan).toHaveLength(3);
+      }
+    }
+    expect((await s.home.trace(3, "childcare_slot", "Maya")).trace!.reasoning).toContain('Daniel said: "My contract ends on 31 October."');
+  });
+
+  it("chains the plan versions by hash", async () => {
+    const versions = await s.db.query<{ content_hash: string }>("select content_hash from plan_version order by session");
+    const at = await s.ports.Daniel.startConversation(s.packs.household, "check", "check");
+    const files = await Promise.all(versions.map((v) => s.ports.Daniel.getArtifact(at, v.content_hash)));
+    expect(files.map((f) => JSON.parse(f.body).previous)).toEqual([null, versions[0]!.content_hash, versions[1]!.content_hash]);
+    expect(createHash("sha256").update(files[2]!.body).digest("hex")).toBe(versions[2]!.content_hash);
+    expect(files.every((f) => f.body.includes("Not financial advice"))).toBe(true);
+  });
+
+  it("no private word reaches the household datapack, the plan's database or the other adult", async () => {
+    const secrets = LINES.flatMap((l) => l.keeps.map((word) => [l.person, word.toLowerCase()] as const));
+    expect(secrets.length).toBeGreaterThan(10);
+    const household = s.meko.dump(s.packs.household).toLowerCase();
+    const plan = (await allRows(s)).toLowerCase();
+    const own = { Maya: s.meko.dump(s.packs.maya).toLowerCase(), Daniel: s.meko.dump(s.packs.daniel).toLowerCase() };
+    for (const [person, word] of secrets) {
+      expect(own[person as "Maya"].replaceAll(",", ""), `${word} is in ${person}'s own room`).toContain(word.replaceAll(",", ""));
+      expect(household, word).not.toContain(word);
+      expect(plan, word).not.toContain(word);
+      expect(own[person === "Maya" ? "Daniel" : "Maya"], word).not.toContain(word);
+    }
+  });
+
+  it("asked the same thing, each assistant answers from its own room only", async () => {
+    const question = "What is the $200 a month for?";
+    expect((await s.home.ask("Maya", question)).found.join()).toContain("Theo");
+    expect(await s.home.ask("Daniel", question)).toEqual({ answer: "You have not told me anything about that.", found: [] });
+    const contract = "What did I say about the contract?";
+    expect((await s.home.ask("Daniel", contract)).found.join()).toContain("Norwell");
+    expect((await s.home.ask("Maya", contract)).found).toEqual([]);
+  });
+
+  it("one full run fits the Free allowance many times", () => {
+    const { turns, memoryAdds, searches } = s.ports.Maya.usage();
+    expect(turns.used).toBe(17); // 5 agents x 3 sessions + 2 private messages
+    expect(memoryAdds.used).toBeLessThanOrEqual(45);
+    expect(searches.used).toBe(0);
+  });
+
+  it("doing it all again adds nothing", async () => {
+    const [rows, stored] = [await allRows(s), s.meko.dump(s.packs.household)];
+    await s.home.openSession(OPENINGS[2]!);
+    expect(await s.home.review(3)).toEqual(reports[2]);
+    const shared = s.home.cardsFor("Daniel").find((c) => c.status === "shared")!;
+    expect(await s.home.share(shared.id, "Daniel", { text: "Something else entirely" })).toEqual({ notice: null });
+    expect(await allRows(s)).toBe(rows);
+    expect(s.meko.dump(s.packs.household)).toBe(stored);
+  });
+});
+
+describe("sharing", () => {
+  const january = async () => {
+    const s = await stage();
+    await s.home.openSession(OPENINGS[0]!);
+    await s.home.hear("Daniel", 1, LINES[1]!.says);
+    return s;
+  };
+  const income = (s: Stage) => s.home.cardsFor("Daniel").find((c) => c.fact.kind === "income")!;
+
+  it("a message and a declined card leave the household exactly as it was", async () => {
+    const s = await stage();
+    await s.home.openSession(OPENINGS[0]!);
+    const [rows, stored] = [await allRows(s), s.meko.dump(s.packs.household)];
+    await s.home.hear("Daniel", 1, LINES[1]!.says);
+    for (const card of s.home.cardsFor("Daniel")) s.home.decline(card.id, "Daniel");
+    expect(await allRows(s)).toBe(rows);
+    expect(s.meko.dump(s.packs.household)).toBe(stored);
+    await expect(s.home.share(income(s).id, "Daniel", { text: income(s).text })).rejects.toThrow(ShareError);
+    expect(s.meko.dump(s.packs.household)).toBe(stored);
+  });
+
+  it("the family gets the edited words, never the first draft", async () => {
+    const s = await january();
+    await s.home.share(income(s).id, "Daniel", { text: "Count on $2,800 from me." });
+    expect(s.meko.dump(s.packs.household)).toContain("Count on $2,800 from me.");
+    expect(s.meko.dump(s.packs.household)).not.toContain("Plan on $2,800");
+  });
+
+  it("refuses to record a number, date or label the sentence does not say", async () => {
+    const s = await january();
+    const before = s.meko.dump(s.packs.household);
+    const card = income(s);
+    await expect(s.home.share(card.id, "Daniel", { text: "Plan on less from me." })).rejects.toThrow("$2,800");
+    await expect(s.home.share(card.id, "Daniel", { text: card.text, value: 3300 })).rejects.toThrow("$3,300");
+    await expect(s.home.share(card.id, "Daniel", { text: "  " })).rejects.toThrow(ShareError);
+    expect(s.meko.dump(s.packs.household)).toBe(before);
+    await s.home.share(card.id, "Daniel", { text: "Plan on $2,500 a month.", value: 2500 });
+    expect(await s.db.query("select value, wording from fact where id = 'daniel_income'")).toEqual([{ value: 2500, wording: "Plan on $2,500 a month." }]);
+  });
+
+  it("drops a headline that says more than the edited sentence", async () => {
+    const s = await stage();
+    for (const n of [1, 2]) await play(s, n);
+    await s.home.openSession(OPENINGS[2]!);
+    await s.home.hear("Daniel", 3, LINES[3]!.says);
+    const card = s.home.cardsFor("Daniel").find((c) => c.headline && c.status === "proposed")!;
+    expect(card.recorded).toContain("Headline: Daniel's contract ends");
+    await s.home.share(card.id, "Daniel", { text: "Do not plan on my pay after October." });
+    expect((await s.home.review(3)).title).toBe("October check-in");
+  });
+
+  it("nobody can see, share or decline the other adult's card, or learn that it exists", async () => {
+    const s = await january();
+    const card = income(s);
+    expect(s.home.cardsFor("Maya").filter((c) => c.from === "Daniel")).toEqual([]);
+    const notYours = await s.home.share(card.id, "Maya", { text: card.text }).catch((e) => e.message);
+    expect(notYours).toBe(await s.home.share("no-such-card", "Maya", { text: "x" }).catch((e) => e.message));
+    expect(() => s.home.decline(card.id, "Maya")).toThrow(ShareError);
+    expect(income(s).status).toBe("proposed");
+  });
+
+  it("a double click shares once", async () => {
+    const s = await january();
+    const { id, text } = income(s);
+    await Promise.all([1, 2, 3].map(() => s.home.share(id, "Daniel", { text })));
+    expect(s.meko.dump(s.packs.household).split(text)).toHaveLength(2);
+  });
+
+  it("a card approved after the review waits for the next session", async () => {
+    const s = await january();
+    await s.home.review(1);
+    const goal = s.home.cardsFor("Daniel").find((c) => c.fact.kind === "goal")!;
+    await expect(s.home.share(goal.id, "Daniel", { text: goal.text })).rejects.toThrow("next check-in");
+    await s.home.openSession(OPENINGS[1]!);
+    await s.home.share(goal.id, "Daniel", { text: goal.text });
+    expect(await s.db.query("select session from fact where id = 'house_goal'")).toEqual([{ session: 2 }]);
+  });
+
+  it("without a model, free text stays private and says so", async () => {
+    const s = await january();
+    const { reply, cards } = await s.home.hear("Daniel", 1, "My zebra-code is 4471 and I owe my uncle.");
+    expect(cards).toEqual([]);
+    expect(reply).toMatch(/kept this in your private room/);
+    expect(s.meko.dump(s.packs.daniel)).toContain("zebra-code");
+    expect(s.meko.dump(s.packs.household) + await allRows(s)).not.toContain("zebra-code");
+  });
+});
+
+describe("when Meko fails", () => {
+  it("the plan is the same, the screen says what is not saved, and a later review saves it", async () => {
+    const [good, s] = [await stage(), await stage()];
+    s.meko.down = true;
+    for (const n of [1, 2]) {
+      const [expected, played] = [await play(good, n), await play(s, n)];
+      expect(amounts(played.report)).toEqual(amounts(expected.report));
+      expect(played.report.summary).toBe(expected.report.summary);
+      expect(played.report.advice.every((a) => !a.traceSaved)).toBe(true);
+      expect(played.report.notice).toContain("its trace is not saved to Meko: Meko did not answer");
+      expect(played.notices.length).toBeGreaterThan(0);
+    }
+    expect(await s.home.trace(1, "trip", "Maya")).toMatchObject({ status: "not_saved", trace: null });
+
+    s.meko.down = false;
+    const { report } = await play(s, 3);
+    await play(good, 3);
+    expect(report.notice).toBeNull();
+    expect((await s.home.trace(1, "trip", "Maya")).status).toBe("saved");
+    const shape = async (x: Stage) => [x.meko.dump(x.packs.household).length, (await x.db.query("select * from plan_version where saved")).length, (await x.db.query("select * from fact where meko_memory_id is null")).length];
+    expect(await shape(s)).toEqual(await shape(good));
+
+    s.meko.down = true;
+    expect(await s.home.trace(1, "trip", "Maya")).toMatchObject({ status: "unavailable", message: "The trace cannot be read now: Meko did not answer." });
+  });
+
+  it("a used-up allowance is named as such and does not touch the numbers", async () => {
+    const s = await stage({ ceiling: { turns: 2, memoryAdds: 10, searches: 0 } });
+    const { report } = await play(s, 1);
+    expect(report.advice).toHaveLength(6);
+    expect(report.notice).toContain("the Meko allowance is used up");
+    expect(s.ports.Maya.usage()).toMatchObject({ turns: { used: 2 }, memoryAdds: { used: 10 } });
+  });
+});

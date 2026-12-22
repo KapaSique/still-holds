@@ -87,6 +87,13 @@ export class MekoError extends Error {
   }
 }
 
+/** Why a record is missing from Meko, in words fit for the screen. */
+export function explainFailure(error: unknown): string {
+  if (error instanceof MekoError) return error.message;
+  console.error("Unexpected error while saving to Meko:", error);
+  return "something went wrong on our side";
+}
+
 /** What Meko's Free plan counts. The allowance is one-time, not monthly. */
 export type Metered = "turns" | "memoryAdds" | "searches";
 export type Spent = Record<Metered, number>;

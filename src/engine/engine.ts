@@ -19,6 +19,11 @@ export async function applyEvent(db: Db, event: LifeEvent): Promise<boolean> {
   return row!.added;
 }
 
+/** Adds one approved fact to an open event. `title` replaces the event's headline. */
+export async function addFact(db: Db, eventId: string, fact: Fact, title?: string): Promise<void> {
+  await db.query("select add_fact($1::text, $2::jsonb, $3::text)", [eventId, JSON.stringify(toRow(fact)), title ?? null]);
+}
+
 export async function metrics(db: Db, asOf: string, session: number, overlay: Overlay = []): Promise<Record<string, number | null>> {
   const rows = await db.query<{ metric: string; value: number | null }>(
     "select metric, value from metrics($1::date, $2::int, $3::jsonb)", [asOf, session, JSON.stringify(overlay)]);
