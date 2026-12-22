@@ -67,6 +67,10 @@ describe.each(WORLDS)("Meko contract: %s", (_, open) => {
     expect(await world.maya.startConversation(home.datapack, "Contract check", "still-holds-contract")).toEqual(home);
   });
 
+  it("keeps a conversation to the account that started it, even in the joint datapack", async () => {
+    await expect(world.daniel.startConversation(home.datapack, "Contract check", "still-holds-contract")).rejects.toMatchObject({ code: "not_found", tool: "conversation_create" });
+  });
+
   it("each adult sees the household datapack, and only their own private one", async () => {
     const roles = async (port: MekoPort) => Object.fromEntries((await port.datapacks()).map((d) => [d.id, d.role]));
     expect((await roles(world.maya))[home.datapack]).toBe("owner");

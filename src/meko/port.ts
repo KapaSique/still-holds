@@ -45,7 +45,7 @@ export interface Artifact {
  */
 export interface MekoPort {
   datapacks(): Promise<Datapack[]>;
-  /** The same `sessionId` always returns the same conversation. */
+  /** The same `sessionId` always returns the same conversation. It belongs to one account: the other gets `not_found`. */
   startConversation(datapack: string, title: string, sessionId: string): Promise<At>;
   /** Returns the message id that `readTrace` takes. */
   addTurn(at: At, turn: Turn): Promise<string>;

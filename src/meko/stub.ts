@@ -63,8 +63,11 @@ export class StubMeko {
       },
       startConversation: async (datapack, title, sessionId) => {
         const pack = open("conversation_create", datapack);
-        const id = hex(`${datapack}/${name}/${sessionId}`).slice(0, 32);
-        if (!pack.conversations.has(id)) pack.conversations.set(id, { sessionId, title, startedBy: name, turns: new Map() });
+        const id = hex(`${datapack}/${sessionId}`).slice(0, 32);
+        const taken = pack.conversations.get(id);
+        // seen live: the id does not depend on who asks, and somebody else's conversation is "not found"
+        if (taken && taken.startedBy !== name) fail("not_found", "conversation_create");
+        if (!taken) pack.conversations.set(id, { sessionId, title, startedBy: name, turns: new Map() });
         return { datapack, conversation: id };
       },
       addTurn: async (at, { seed, ...turn }) => {

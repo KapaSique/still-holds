@@ -635,7 +635,8 @@ export class Household {
     if (!pack || another) throw new Error(`${person}'s Meko account needs exactly one datapack named "${where}"`);
     const [run] = await this.#db.query<{ id: string }>("insert into app_run select $1 where not exists (select 1 from app_run) returning id", [randomUUID()]);
     const id = run?.id ?? (await this.#db.query<{ id: string }>("select id from app_run"))[0]!.id;
-    return port.startConversation(pack.id, where === HOUSEHOLD ? "Family plan" : "My private room", `still-holds-${id}-${where === HOUSEHOLD ? HOUSEHOLD : "private"}`);
+    // a conversation belongs to one account, so each adult has their own, in the joint datapack too
+    return port.startConversation(pack.id, where === HOUSEHOLD ? "Family plan" : "My private room", `still-holds-${id}-${where === HOUSEHOLD ? HOUSEHOLD : "private"}-${person.toLowerCase()}`);
   }
 
   /** Runs changes to the shared plan one at a time, so that a double click cannot write twice. */
