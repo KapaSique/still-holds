@@ -10,6 +10,8 @@ Still Holds remembers what every piece of advice stood on. When a fact gives way
 
 ![October: 3 of 5 earlier pieces of advice no longer hold](docs/images/plan.jpg)
 
+**[Watch the 4-minute demo](https://youtu.be/fmeZt1nIGl4)**, filmed on two real Meko accounts, with English subtitles.
+
 Built on [Meko](https://mekodata.ai/) for ContextCon, topic 5: a planner for two adults who share a budget, but not every secret.
 
 ## Why it matters
@@ -183,7 +185,7 @@ This checks that the app follows its rules. It does not show that the rules suit
 
 Tests also let people act before the last step is saved, make Meko fail halfway, and stop the server in the middle of a save. Every sentence still ends up in `household` once.
 
-**Then we ran it on real Meko again**, on the same two accounts, by clicking through the screens in two windows. This run is the one in our video.
+**Then we ran it on real Meko again**, on the same two accounts, by clicking through the screens in two windows. This run is the one in [our video](https://youtu.be/fmeZt1nIGl4).
 
 | Question | Second run, 22 December 2026 |
 |---|---|
