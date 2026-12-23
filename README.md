@@ -23,7 +23,9 @@ Built on [Meko](https://mekodata.ai/) for ContextCon, topic 5: a planner for two
 
 ## Run it in two minutes
 
-You need Node 22.18 or newer. No keys and no accounts; after `npm install`, no network.
+**In the browser, nothing to install:** [open it in StackBlitz](https://stackblitz.com/~/github.com/KapaSique/still-holds?startScript=start:stand-in&view=preview), give it about a minute to start, and use the pane on the right. It runs inside your own browser, on the Meko stand-in.
+
+**On your computer** you need Node 22.18 or newer. No keys and no accounts; after `npm install`, no network.
 
 ```bash
 npm install

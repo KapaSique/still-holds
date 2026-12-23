@@ -19,10 +19,13 @@ const api = createApi(world, open);
 // a plan on disk may have been stopped in the middle of a save
 world.home.saveLater();
 
+// StackBlitz runs this server inside the visitor's own browser and shows the page in a frame.
+const inStackBlitz = "webcontainer" in process.versions;
 const site = new Hono();
 site.use(secureHeaders({
+  ...(inStackBlitz && { xFrameOptions: false, crossOriginResourcePolicy: false, crossOriginOpenerPolicy: false }),
   contentSecurityPolicy: {
-    defaultSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", "data:"], fontSrc: ["'self'", "data:"], frameAncestors: ["'none'"],
+    defaultSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", "data:"], fontSrc: ["'self'", "data:"], frameAncestors: [inStackBlitz ? "https:" : "'none'"],
   },
 }));
 site.route("/", api);
